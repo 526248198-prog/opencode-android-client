@@ -117,6 +117,7 @@
   - 列表页 `loadSessions()` 失败也自动重试（3 秒间隔，最多 4 次，`onPause` 取消）。
   - 服务端侧仍建议：Termux 执行 `termux-wake-lock`（0.22.10 起「复制指令」已自动带上）、系统设置里给 Termux 关电池优化/允许后台活动；否则 App 只能等 Termux 被唤醒后自动恢复，无法叫醒被冻结的进程。
 
+- 假断线自愈（0.22.11，真机反馈「有时断线，重连已成功、AI 都在输出了，壳还显示断线」）：根因两层。① `connTrouble` 只有四个数据请求成功时 `markServerOk()` 才清，**SSE 心跳和正文增量完全不清它**；② `scheduleDataRetry()` 只重试 `!xxxLoaded`（首次加载失败），进过页之后再刷新失败（重连补漏那次 `loadHistory()`、`onServerIdle()` 那次）既不重试、也没人清 → 横幅永久点亮；而 `refreshStatus()` 里它优先级高于「正在写回复」，于是文字一行行在出、横幅还钉着「服务器暂时无响应」。现：① 新增 `lastSseBeatAt`（真正读到一行的时间，`: heartbeat` 也算，**连接建立那一刻不算**）+ `sseAliveNow()`（`sseOk && 25 秒内有过一行`）；② `refreshStatus()` 里 `connTrouble` 若 `sseAliveNow()` 成立就直接自愈清掉，只有真收不到心跳才显示「服务器暂时无响应」；③ SSE 读循环每读到一行就 `markServerOk()`，横幅立刻摘；④ 新增 `noteSseDown()` 统一收口断开——「读异常」和「服务端正常关流（`readLine()` 回 null）」都走它（后者以前既不标记 `sseOk=false` 也不报错，重连线程空转），10 秒未恢复才置 `connTrouble`，3 秒后重连；⑤ 新增 `forceDataRetry`：已加载过的请求刷新失败也置位，`scheduleDataRetry()` 据此强制重拉四项（5 秒起指数退避、上限 30 秒，成功即停），不再出现「失败了但没人重试」。
 - 重拉历史后的增量去重（0.21.15）：`session.text.delta` 只带 `assistantMessageID`（无 partID），流式一律以 `messageID` 为键存 `partViews/partBuf`；而 `GET /api/session/:id/message` 的 `content[]` **实测没有 `id`**，历史渲染只能用 `mid#index` 兜底。两边键对不上 → 重拉历史后迟到的增量找不到视图，会在气泡末尾**另起一个 TextView 只写尾巴**（表现为同一段话重复一截）。现 `addPartView()` 额外把本条消息**最后一个 text 视图**登记一条 `mid` 别名（`partViews`/`partBuf` 同键，buffer 用已渲染全文播种），重拉后增量接着往下写；`addCollapsedReasoning()` 同样按 `mid` 登记 `ReasonBlock`（`buf` 播种历史思考、`done=true`），迟到的 `reasoning.delta` 接在后面而不是再开一个「思考中…」块。
 - 防丢 idle：`lastEventAt` + `busy` 30s 无事件 → 轮询 `GET /api/session/active`（`{data:{sid:…}}`，sid **不在表里即 idle**，替代已消失的 V1 `GET /session/status` 全量表）；SSE 重连成功同样对账。`applyPolledStatus`（busy/retry 三态机）已删，`retryText` 字段保留待 V2 retry 语义明确后再接。
 - 模型搜索（0.22.8）：放开 openrouter 后下拉上百项，Spinner 里翻找太痛苦。模型行右侧加 `🔍` 按钮（44dp×48dp，`contentDescription="搜索模型"`），点开 `AlertDialog`：顶部输入框 + 下方 `ListView`（高 360dp）。输入即时过滤（`ModelSearchWatcher`，标签含 provider 名，不区分大小写），点结果把 `modelSpinner.setSelection(真实下标)` 后关框——发送/档位逻辑完全复用原下拉。模型未加载时按钮只弹「模型还没加载好」。对话框/列表文字色跟随 `Palette.apply()` 的主题；`ModelSearchWatcher` / `ModelPickListener` 均为 **static 具名类**（D8 坑见 3.1）。
@@ -192,8 +193,6 @@
 - **已知限制**：① 主题在 Activity 创建时定死，深浅切换必须重建页面；② 网页暗化依赖 WebView 版本，效果不可控；③ 系统通知/系统弹窗由系统主题决定，App 改不了。
 - **易漏点（0.22.1 补）**：`Color.parseColor("#…")` 之外还有直接写 `0xFF…` 的 **int 字面量**——表格单元格底色 `0xFFEEEEEE / 0xFFFFFFFF`、行内代码 `BackgroundColorSpan(0xFFF2F2F2)`。0.22.0 只换了 `parseColor`，漏掉这两处，深色下变成「白底浅字」，表格整片像空的（真机截图）。查漏命令：`grep -n '0x[0-9A-Fa-f]\{8\}' *.java`（`Palette.onAccent()` 恒白除外）。
 
-- **易漏点（0.22.1 补）**：`Color.parseColor("#…")` 之外还有直接写 `0xFF…` 的 **int 字面量**——表格单元格底色 `0xFFEEEEEE / 0xFFFFFFFF`、行内代码 `BackgroundColorSpan(0xFFF2F2F2)`。0.22.0 只换了 `parseColor`，漏掉这两处，深色下变成「白底浅字」，表格整片像空的（真机截图）。查漏命令：`grep -n '0x[0-9A-Fa-f]\{8\}' *.java`（`Palette.onAccent()` 恒白除外）。
-
 ### 3.5 Edge.java（系统栏内边距 / edge-to-edge，0.22.3）
 
 - **背景**：targetSdk 35 在 Android 15 上**强制 edge-to-edge**，窗口内容会画到状态栏、导航栏底下。本项目是纯代码布局，从未处理 insets——真机表现：聊天页标题「GitHub官方地址获取」被状态栏的时间和信号图标压住（截图实证），列表页靠 `dp(24)` 顶部 padding 碰巧躲过，底部输入栏也可能贴到导航条上。
@@ -235,6 +234,29 @@
 SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session.inbox.enqueued|delivered` / `session.execution.started|succeeded|failed{error?}` / `session.step.started{assistantMessageID,agent,model}|streamed|ended|failed` / `session.reasoning.started{assistantMessageID,ordinal,state}|delta{assistantMessageID,ordinal,delta}|ended` / `session.text.started|delta{assistantMessageID,ordinal,delta}|ended` / `session.usage.updated` / 全套 `*.updated` 配置事件。询问类事件名不在冻结 schema，以子串兜底（见 3.2）。
 
 **0.21.0 实测补充（重要）**：V2 `2.0.12` 现在**确实有工具级 SSE 事件**（旧文档说"未观测到"已过时，见 3.2「工具行现状」）：`session.tool.input.started{assistantMessageID,id,name}` → `session.tool.called{assistantMessageID,id,input}` → `session.tool.progress{assistantMessageID,id,metadata}`（可多次）→ `session.tool.success{assistantMessageID,id,content[]}`，另有 `shell.created/exited/deleted`。0.21.9 已接入这套事件替换掉原先每 3 秒拉 `/message` 的轮询（实测 `input.ended` 早于 `called` 到达，**不能**当完成标志；完成只认 `success`/`failed`/`error`）。抓包样本：`{"type":"session.reasoning.delta","data":{"sessionID":"…","assistantMessageID":"msg_…","ordinal":0,"delta":"…"}}`。
+
+### 4.1 上游依赖与版本锁定（硬规矩）
+
+- **唯一上游**：OpenCode Server 的 V2 API（§4 那张表）。App **不实现** Agent、模型调用、工具系统、联网搜索——全部由 server 承担（见 §1「不做的事」）。稳定性公式是「**自己代码少变 × 上游接口不变**」，上游已免费维护的那半边不要拿回客户端重写，那是净负债。
+- **锁定版本**：本机 `2.1.4`（`GET /api/info` 的 `version` 自证）。**不追新、不自动升级**；升级是独立动作，必须过下面检查表。V1 老服务留在 `4096`（`1.18.29`）不动、App 只连 V2 `4097`——双装共存是版本锁的物理手段，别为了清爽卸掉。
+- **已吃过的接口漂移**（同类变更还会再来，当预警信号看）：
+
+  | 变更 | 客户端症状 | 当时的处理 |
+  |---|---|---|
+  | V1→V2 整体改版 | 接口/SSE/鉴权/消息结构全变 | 0.12.0 整体迁移 |
+  | keep-alive 空闲 6 秒 FIN | 低频操作必失败，像断线 | 0.22.9 短请求加 `Connection: close` |
+  | 失败原因挪到 `assistant.error{}` | 只显示「failed」，没有原因 | 0.22.4 复制进 `info` 再取 |
+  | 历史 `content[].id` 为空 | 重连后重复尾巴 | 0.21.15 改用 `mid#index` 别名 |
+
+- **升级前必查**（逐条过，命中任一条都要真机复验）：
+  1. `GET /api/info` 的 `version` + diff `https://opencode.ai/v2/openapi.json`：新增/删除/改名接口；
+  2. 连接层：keep-alive 空闲时长、是否回 `Connection: close`、SSE 心跳间隔（2.1.4 = 约 6 秒关连接 / 15 秒一次心跳）；
+  3. 信封与鉴权：`{data}` 包、Basic、SSE 事件 `type` 命名（`session.tool.*` / `session.execution.*` / `session.text.delta`）；
+  4. 消息结构：`content[]` 的 part 种类、`error{}` 挂在哪层、`id` 是否可空；
+  5. `Model.Ref` 字段名（`id`，不是 `modelID`）与 `variants[]` 思考档位；
+  6. 升级后真机走一遍全链路：发消息 → 工具 → 完成 → 中断 → 审批 → 提问 → 翻历史 → 切模型/Agent/档位。
+- **升级失败就回退**：旧版本包留着（V1/V2 双装已示范）。接口若是大改（V1→V2 那种），先评估再动手，不要「在原地改到能跑」。
+- 与 §6 的分工：§6 记的是 **上游没提供的接口**（等上游），本节记的是 **上游发生变化**（要跟着改）。
 
 ## 5. 构建与安装（必读，有坑）
 
@@ -286,6 +308,8 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 → 77=0.22.9 修「隔一会儿就连不上，必须重启 App」（用户反馈 OpenCode 升级后常见）。真机 + raw socket 实测：OpenCode 2.1.4 服务端空闲约 **6 秒**就静默 FIN 掉 keep-alive 连接，而 Android `HttpURLConnection` 连接池仍复用这条死连接，请求要卡满 8 秒读超时才报错；`SocketTimeoutException` 在请求已发出后不会自动重试，于是低频操作（列表刷新、15 秒轮询、发消息）几乎每次都失败，重启 App 清空连接池只是暂时恢复。修法：`MainActivity.auth()` 统一给所有短请求加 `Connection: close`（服务端回包也带 `Connection: close`，客户端不再入池），唯一例外是聊天页 SSE，`startSse()` 里 `auth()` 之后显式改回 `Connection: keep-alive` 保住长连接；`versionCode 77`）。
 → 78=0.22.10 修「Termux 被系统冻结/降频后，断线不显示、模型和 Agent 永久空白，必须重启 App」。根因两层：① `loadModels/loadAgents/loadSessionMeta/loadHistory` 失败一次就放弃且把 loaded 置 true，服务器恢复后也不会再拉；② 请求失败时界面仍显示「空闲」，用户不知道已断。现失败不置位、5 秒起指数退避自动重试（上限 30 秒），成功才应用会话模型/Agent（`applySessionMeta(force)` + 清旧占位）；任何请求失败显示「⚠️ 服务器暂时无响应，正在自动重试…」，SSE 断开超 10 秒也显示；`onResume` 超 25 秒无心跳直接 `sseConn.disconnect()` 立即重连并补拉缺失数据；列表页加载失败 3 秒 × 4 次自动重试；新增 `AppLog` 写 `/sdcard/Download/opencode/app.log`；`SERVE_CMD` 前加 `termux-wake-lock`。服务端侧仍需给 Termux 关电池优化/允许后台活动；`versionCode 78`）。
 
+→ 79=0.22.11 修「已重连、AI 在输出，壳还显示断线」（真机反馈）。根因：`connTrouble` 只由四个数据请求成功时清，SSE 心跳/正文增量不清；`scheduleDataRetry()` 又只重试首次加载失败（`!xxxLoaded`），进过页后再刷新失败既不重试也没人清 → 横幅永久点亮，且优先级压过「正在写回复」。现 ① 加 `lastSseBeatAt` + `sseAliveNow()`（服务端 15 秒一条心跳，25 秒内有任意一行即视为服务器活着），`refreshStatus()` 遇活的 SSE 直接自愈掉 `connTrouble`；② SSE 读循环每读到一行就 `markServerOk()`；③ 断开统一走新 `noteSseDown()`（含服务端正常关流 EOF，以前既不标记也不报错、线程空转）；④ `forceDataRetry` 让刷新失败也真进重试队列（5s→30s 退避，成功即停）；`versionCode 79`）。
+
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
 
@@ -311,3 +335,4 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 2. 一次只改一小步，每步在真机编译+安装实测通过再做下一步；修 bug 先在“测试会话”上验证，不动用户重要会话。
 3. 新接口先查 V2 `openapi.json` + 本机实测，禁止按 V1 脑补；改名/删除等危险操作必须二次确认。
 4. **改完代码必须同步更新本说明书**（见顶部强制条款），并 `versionCode +1`。
+5. **不追上游新版本**：升级 OpenCode 前先过 §4.1 检查表；不要为了「用上新特性」升级，也不要把 server 能力的活挪回客户端做。

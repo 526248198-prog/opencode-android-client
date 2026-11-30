@@ -125,6 +125,9 @@ public class ChatActivity extends Activity {
     private boolean historyFailToasted = false;
     // 有请求失败、正在自动重试时置 true，状态栏明确显示，不再「断了不显示」。
     private volatile boolean connTrouble = false;
+    // 0.22.11：已加载过的请求「刷新失败」也要重试。旧逻辑只重试 !xxxLoaded，
+    // 一旦进过页就再也不重试，connTrouble 点亮后没人能清掉（真机：AI 在输出、横幅还挂断线）。
+    private volatile boolean forceDataRetry = false;
     // 当前 SSE 连接：onResume 发现长时间没心跳时主动 disconnect()，立即打断阻塞的
     // readLine 触发重连（否则要等满 60 秒读超时）。
     private volatile HttpURLConnection sseConn = null;
@@ -186,6 +189,9 @@ public class ChatActivity extends Activity {
     // 0.21.15：最近一次收到任意一行（含 ": heartbeat"）的时间。服务端每 15 秒心跳一条，
     // 拿它判断「连接看起来活着、实际什么都没收到」，回前台/重连时据此决定要不要对账。
     private volatile long lastSseLineAt = 0;
+    // 0.22.11：真正「读到了一行」的时间（心跳也算），连接建立那一刻不算。
+    // 「服务器无响应」横幅靠它自愈：只要事件流还在来东西，就说明服务器没死。
+    private volatile long lastSseBeatAt = 0;
     private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable hideDoneTask = null;
     // Missed-idle guard: SSE is fire-and-forget, a single lost
@@ -1028,11 +1034,17 @@ public class ChatActivity extends Activity {
         if (connTrouble) {
             // 0.22.10：服务器/网络暂时无响应时明确说出来（以前失败后界面照常「空闲」，
             // 看起来像没断），自动重试成功后由 markServerOk() 清掉。
-            String s = "⚠️ 服务器暂时无响应（Termux 可能被后台冻结）\n正在自动重试…";
-            statusBanner.setVisibility(LinearLayout.VISIBLE);
-            statusText.setText(s);
-            statusView.setText(s);
-            return;
+            // 0.22.11：事件流还在正常收心跳/正文 = 服务器活着，单个请求失败只是抖动，
+            // 直接自愈，别再顶着横幅（真机：AI 已经在打字，横幅还显示「服务器无响应」）。
+            if (sseAliveNow()) {
+                connTrouble = false;
+            } else {
+                String s = "⚠️ 服务器暂时无响应（Termux 可能被后台冻结）\n正在自动重试…";
+                statusBanner.setVisibility(LinearLayout.VISIBLE);
+                statusText.setText(s);
+                statusView.setText(s);
+                return;
+            }
         }
         String banner;
         String tool = currentToolText();
@@ -1617,6 +1629,7 @@ public class ChatActivity extends Activity {
             } catch (Exception e) {
                 historyLoading = false;
                 AppLog.log("loadHistory 失败: " + e);
+                forceDataRetry = true; // 0.22.11：刷新失败也要真重试，否则 connTrouble 永远清不掉
                 markServerFail();
                 scheduleDataRetry();
                 runOnUiThread(() -> {
@@ -2524,6 +2537,7 @@ public class ChatActivity extends Activity {
                 // 0.22.10：不再「失败也当加载完成」，否则模型下拉永久空白。
                 modelsLoading = false;
                 AppLog.log("loadModels 失败: " + e);
+                forceDataRetry = true; // 0.22.11：刷新失败也要真重试，否则 connTrouble 永远清不掉
                 markServerFail();
                 scheduleDataRetry();
             }
@@ -2574,6 +2588,7 @@ public class ChatActivity extends Activity {
                 // 0.22.10：失败不置「已加载」，后台重试直到成功。
                 agentsLoading = false;
                 AppLog.log("loadAgents 失败: " + e);
+                forceDataRetry = true; // 0.22.11：刷新失败也要真重试，否则 connTrouble 永远清不掉
                 markServerFail();
                 scheduleDataRetry();
             }
@@ -2867,6 +2882,7 @@ public class ChatActivity extends Activity {
                 // 0.22.10：读不到不再当成「已完成」，否则下拉永远停在空白/占位。
                 metaLoading = false;
                 AppLog.log("loadSessionMeta 失败: " + e);
+                forceDataRetry = true; // 0.22.11：刷新失败也要真重试，否则 connTrouble 永远清不掉
                 markServerFail();
                 scheduleDataRetry();
             }
@@ -2883,11 +2899,13 @@ public class ChatActivity extends Activity {
         uiHandler.postDelayed(() -> {
             dataRetryPosted = false;
             if (isFinishing() || isDestroyed()) return;
-            if (!modelsLoaded) loadModels();
-            if (!agentsLoaded) loadAgents();
-            if (!sessionMetaFetched) loadSessionMeta();
-            if (!historyLoaded) loadHistory();
-            if (!modelsLoaded || !agentsLoaded || !sessionMetaFetched || !historyLoaded) {
+            boolean force = forceDataRetry;
+            forceDataRetry = false;
+            if (force || !modelsLoaded) loadModels();
+            if (force || !agentsLoaded) loadAgents();
+            if (force || !sessionMetaFetched) loadSessionMeta();
+            if (force || !historyLoaded) loadHistory();
+            if (force || !modelsLoaded || !agentsLoaded || !sessionMetaFetched || !historyLoaded) {
                 scheduleDataRetry();
             }
         }, delay);
@@ -2908,6 +2926,26 @@ public class ChatActivity extends Activity {
                 refreshStatus();
             }
         });
+    }
+
+    /** 0.22.11：事件流真的读到了东西（正文或 15 秒一条的 ": heartbeat"）就说明服务器活着。
+     *  用来给「服务器无响应」横幅自愈——真机出现过「AI 已经在输出，横幅还显示断线」。 */
+    private boolean sseAliveNow() {
+        return sseOk && lastSseBeatAt > 0
+                && System.currentTimeMillis() - lastSseBeatAt < 25000;
+    }
+
+    /** 0.22.11：SSE 断开（读异常 / 服务端正常关流）统一收口：标记不健康，10 秒没恢复才报「无响应」。 */
+    private void noteSseDown(String why) {
+        if (!sseWasDown) AppLog.log("SSE 断开: " + why);
+        sseWasDown = true;
+        sseOk = false;
+        uiHandler.postDelayed(() -> {
+            if (sseRunning && !sseOk) {
+                connTrouble = true;
+                refreshStatus();
+            }
+        }, 10000);
     }
 
     // ---------- copy & permission ----------
@@ -3461,24 +3499,28 @@ public class ChatActivity extends Activity {
                     lastSseLineAt = System.currentTimeMillis();
                     while (sseRunning && (line = r.readLine()) != null) {
                         lastSseLineAt = System.currentTimeMillis(); // 心跳注释也算活着的证据
+                        lastSseBeatAt = lastSseLineAt;             // 0.22.11：自愈「服务器无响应」用
+                        if (connTrouble) markServerOk();           // 有数据 = 服务器活着，立刻摘掉断线横幅
                         line = line.trim();
                         if (!line.startsWith("data:")) continue;
                         handleEvent(line.substring(5).trim());
                     }
                     r.close();
+                    if (sseRunning) {
+                        // 0.22.11：服务端正常关流（readLine 回 null）以前既不标记断开也不报错，
+                        // 重连线程空转；现在一并按断线处理，3 秒后重连。
+                        noteSseDown("服务端关闭了事件流");
+                        try {
+                            Thread.sleep(3000);
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                    }
                 } catch (Exception e) {
                     // reconnect after pause; flag stale so banner admits it may be outdated
-                    sseOk = false;
-                    if (!sseWasDown) AppLog.log("SSE 断开: " + e);
-                    sseWasDown = true;
+                    noteSseDown(String.valueOf(e));
                     // 0.22.10：断开超过 10 秒仍没恢复，就明确显示「服务器无响应」，
                     // 不再出现「实际断了但界面照常空闲」。重连成功会自动清掉。
-                    uiHandler.postDelayed(() -> {
-                        if (sseRunning && !sseOk) {
-                            connTrouble = true;
-                            refreshStatus();
-                        }
-                    }, 10000);
                     runOnUiThread(() -> {
                         refreshStatus();
                         if (!busy && !doneShowing && currentToolText() == null && retryText == null)
