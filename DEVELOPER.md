@@ -196,6 +196,13 @@
 ### 3.3 BrowserActivity.java（浏览器页，0.17.0 起）
 
 - AI 代操作网页第1步：只装浏览器框，无 AI 桥。布局=顶栏（‹ 返回 + 地址栏 + 前往）+ WebView（weight 1）+ 底栏（◀ 后退 / 前进 ▶ / ⟳ 刷新，48dp 大按钮）。
+- **0.24.2 UI 重设计 Phase 3b（只换外观，业务零改动）**：
+  - 52dp 顶栏（`Palette.canvas()` + 底部 hairline）：44dp `ic_back` 返回首页（`FLAG_ACTIVITY_REORDER_TO_FRONT`，常驻页不动）+ 圆角 19dp 描边地址胶囊（`ic_globe` + `urlBox` + 34dp `ic_chevron_right`「前往」；去掉原「前往」大按钮，键盘 `IME_ACTION_GO` 回车同样跳转）+ 44dp `ic_refresh` 刷新 + 44dp `ic_more` 更多菜单。
+  - 更多菜单 `showMoreMenu()`（`AlertDialog.Builder.setItems`）：后退/前进/刷新/复制桥地址/关闭本页（桥继续常驻）。
+  - 桥状态行：30dp 可点行（`rippleBorderless`），6dp 圆点（`bridgeDot`，`updateBridgeDot()` 按 `liveOn()` 绿 `success()`/红 `error()`）+ 12sp `textWeak` `bridgeStatus` 单行省略，点开 `showBridgeInfo()` 显示完整状态/地址/token 路径/请求头。
+  - WebView 区照旧（`weight=1`、`StayClient` 具名 static 空子类、`applyWebDark()`、`live`/`attach`/`detachWeb`、`themeGen` 重建、`onNewIntent`、`go()` 全部原样）。
+  - 底栏：顶部 hairline + `canvasWeak` 底，4 个等高 44dp `Ui.ghostButton`（后退/前进/刷新/关页，weight 1，`textWeak`、13sp medium、`rippleBorderless`），无硬编码色、无旧 emoji。
+  - 去掉硬编码 `Color.parseColor`/旧 `Button`/旧色名，统一走 `Palette` 新 tokens + `Ui` 工厂；`Button`/`ImageButton` 全用 lambda 监听（无匿名内部类）。
 - `WebView.getSettings()` 开 `JavaScriptEnabled + DomStorageEnabled`；链接留页内靠具名子类 `StayClient extends WebViewClient`（禁止匿名内部类，D8 坑见 MainActivity）。
 - 入口：`MainActivity` 底部行第三钮“🌐 浏览器”；`Intent extra "url"` 可指定起始页，缺省 `https://github.com`；无协议头自动补 `https://`。
 - 常驻页（0.19.1）：`singleTask` + 返回/系统返回键只退到列表（`CLEAR_TOP`，stop 不 destroy），重进不重载、桥一直绑着；真关页走底栏第四钮“✕ 关页”（`finish` → `detachWeb`，socket 照常驻）。根因：之前返回=`finish`=页销毁，用户体感“浏览器不常驻”。
@@ -372,7 +379,11 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 → 83=0.24.0 UI 重设计 Phase 3a：首页 + 左侧抽屉 + 设置页（业务逻辑零改动）：
    ① `MainActivity` 顶栏重排（☰ + 「会话」+ 搜索/新建图标），可收起圆角搜索条，`statusView` 计数/空态占位，`RowView` 改扁平会话行（8dp 状态点 + 标题/meta/模型三行 + 行尾 ⋯ + hairline），列表按下反馈改 `RippleDrawable`；原主题/浏览器/诊断/启动指令收进左侧抽屉（遮罩 + 圆角面板、头部连接状态、刷新、设置/浏览器/连接诊断/主题/版本），`onBackPressed` 优先关抽屉，`themeGen` 跟随设置页改档重建；
    ② 新增 `SettingsActivity`（主题三态单选、连接/诊断、浏览器、服务器地址/读桥信息、安装更新、崩溃日志条件显示、版本）并在清单注册；`showDiagDialog/installUpdate/showCrashLog/copyToClipboard/appVersionName` 静态化复用；新增 `ic_theme.xml`（图标 20 个）。`versionCode 83`。
-→ 84=0.24.1 修「主界面点不进会话」：0.24.0 行尾新增的 `moreBtn`（`ImageButton`）默认 `focusable=true`，`AbsListView.onTouchUp()` 因 `child.hasExplicitFocusable()` 为 true 跳过整行 `performClick`，点行无任何反应；现 `RowView` 里 `moreBtn.setFocusable(false)` 恢复 item click（`⋯` 菜单仍可点）。`versionCode 84`。
+→ 84=0.24.1 修「主界面点不进会话」：0.24.0 行尾新增的 `moreBtn`（`ImageButton`）默认 `focusable=true`，`AbsListView.onTouchUp()` 因 `child.hasExplicitFocusable()` 为 true 跳过整行 `performClick`，点行无任何反应；现 `RowView` 里 `moreBtn.setFocusable(false)` 恢复 item click（`⋯` 菜单仍可点）。`versionCode 84`
+→ 85=0.24.2 UI 重设计 Phase 3b：统一 `BrowserActivity` 外观（业务/常驻页/themeGen/读桥零改动）：
+   ① 52dp 顶栏：44dp `ic_back` 返回首页 + 圆角描边地址胶囊（`ic_globe` + `urlBox` + `ic_chevron_right` 前往，键盘 `IME_ACTION_GO` 回车同效）+ `ic_refresh` 刷新 + `ic_more` 更多菜单（后退/前进/刷新/复制桥地址/关闭本页）；
+   ② 桥状态行改 30dp 可点行：6dp 状态圆点（`updateBridgeDot()` 在跑绿/否则红）+ 12sp `textWeak` 单行状态，点开 `showBridgeInfo()` 查看地址/token 路径/请求头；
+   ③ 底栏改 hairline + `canvasWeak` 底 4 个 44dp `Ui.ghostButton`（后退/前进/刷新/关页），去硬编码色和旧 emoji，全部走 `Palette` tokens + `Ui` 工厂。`versionCode 85`。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
@@ -404,12 +415,10 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 
 ## 8. UI 重设计后续待办（0.24.x，新会话从这里续）
 
-> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
+> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
 
-1. **Phase 3b：统一 `BrowserActivity` 外观**（唯一还没换新皮肤的页面）
-   - 保留现有业务不动：常驻页（`singleTask` + 静态 `live`/`attach/detachWeb`）、`themeGen` 跟随主题重建、WebView cookie/登录态、读桥 `127.0.0.1:4098` 与 `BridgeServer` 所有逻辑。
-   - 只改视图外观：52dp 顶栏（44dp `ic_back` 返回首页 + 地址栏/标题 + 刷新/更多图标按钮按需）、圆角输入区/按钮改走 `Palette` 新 tokens 与 `Ui` 工厂、状态行/桥状态提示统一 12–13sp `textWeak/textTertiary`，去硬编码色和旧 emoji。
-   - 注意 D8：只能用 lambda / static 具名内部类（`StayClient` 已是 static）；`ImageButton` 若在可点容器内需 `setFocusable(false)` 防吞父级点击。
+1. ~~**Phase 3b：统一 `BrowserActivity` 外观**~~ ✅（0.24.2，ver 85，见 §3.3）：
+   - 52dp 顶栏（`ic_back` 返回首页 + 圆角地址胶囊 + 刷新 + 更多菜单）、30dp 可点桥状态行（圆点 + 12sp 状态，点开详情）、底栏 4 个 44dp `Ui.ghostButton`；常驻页/`themeGen`/读桥/`StayClient`/`onNewIntent` 逻辑零改动。
    - 清单版本号升到 85（versionName 可继续 `0.24.x`）。
 2. **Phase 4：轻量回归**（不搭测试框架，真机手动过一遍）
    - 聊天页：打开会话、发送、流式、Markdown 表格/代码块/复制、翻页、草稿恢复。
