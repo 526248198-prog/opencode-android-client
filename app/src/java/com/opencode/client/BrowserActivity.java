@@ -276,7 +276,7 @@ public class BrowserActivity extends Activity {
         b4.leftMargin = dp(2);
         b4.rightMargin = dp(2);
         bottom.addView(closeBtn, b4);
-        closeBtn.setOnClickListener(v -> finish());
+        closeBtn.setOnClickListener(v -> closePage());
 
         setContentView(root);
 
@@ -308,11 +308,21 @@ public class BrowserActivity extends Activity {
             } else if (which == 3) {
                 MainActivity.copyToClipboard(this, "http://127.0.0.1:4098");
             } else {
-                finish();
+                closePage();
             }
         });
         b.setNegativeButton("取消", null);
         b.show();
+    }
+
+    /**
+     * 0.24.3：关页 = 关掉本浏览器页（finish → detachWeb，桥继续常驻）+ 把首页拉到前台。
+     * 根因：BrowserActivity 是 singleTask，通常活在自己的 task 里，单独 finish() 就回桌面，
+     * 用户体感「整个 App 被关掉」；首页其实还在另一个 task。REORDER_TO_FRONT 拉回首页。
+     */
+    private void closePage() {
+        finish();
+        backToHome();
     }
 
     /** 桥状态详情：显示完整状态 + token 文件位置（AI 排障常用）。 */

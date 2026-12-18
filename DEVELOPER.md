@@ -203,6 +203,7 @@
   - WebView 区照旧（`weight=1`、`StayClient` 具名 static 空子类、`applyWebDark()`、`live`/`attach`/`detachWeb`、`themeGen` 重建、`onNewIntent`、`go()` 全部原样）。
   - 底栏：顶部 hairline + `canvasWeak` 底，4 个等高 44dp `Ui.ghostButton`（后退/前进/刷新/关页，weight 1，`textWeak`、13sp medium、`rippleBorderless`），无硬编码色、无旧 emoji。
   - 去掉硬编码 `Color.parseColor`/旧 `Button`/旧色名，统一走 `Palette` 新 tokens + `Ui` 工厂；`Button`/`ImageButton` 全用 lambda 监听（无匿名内部类）。
+- **0.24.3 修「关页后回桌面、像整个 App 被关」**：`BrowserActivity` 是 `singleTask`，多数机型上活在自己的 task 里；原「关页」只 `finish()` 收掉浏览器 task，系统就回桌面（首页 task 其实还在，桥进程也活着、`/status` 正常只 `url` 空）。现新增 `closePage()` = `finish()`（`onDestroy` 照旧 `detachWeb`，桥继续常驻）+ `backToHome()`（`REORDER_TO_FRONT` 拉回 `MainActivity` task）；底栏「关页」与 ⋯ 菜单「关闭本页」共用。`onBackPressed`/顶栏返回仍走 `backToHome()`，行为不变。
 - `WebView.getSettings()` 开 `JavaScriptEnabled + DomStorageEnabled`；链接留页内靠具名子类 `StayClient extends WebViewClient`（禁止匿名内部类，D8 坑见 MainActivity）。
 - 入口：`MainActivity` 底部行第三钮“🌐 浏览器”；`Intent extra "url"` 可指定起始页，缺省 `https://github.com`；无协议头自动补 `https://`。
 - 常驻页（0.19.1）：`singleTask` + 返回/系统返回键只退到列表（`CLEAR_TOP`，stop 不 destroy），重进不重载、桥一直绑着；真关页走底栏第四钮“✕ 关页”（`finish` → `detachWeb`，socket 照常驻）。根因：之前返回=`finish`=页销毁，用户体感“浏览器不常驻”。
@@ -383,7 +384,8 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 → 85=0.24.2 UI 重设计 Phase 3b：统一 `BrowserActivity` 外观（业务/常驻页/themeGen/读桥零改动）：
    ① 52dp 顶栏：44dp `ic_back` 返回首页 + 圆角描边地址胶囊（`ic_globe` + `urlBox` + `ic_chevron_right` 前往，键盘 `IME_ACTION_GO` 回车同效）+ `ic_refresh` 刷新 + `ic_more` 更多菜单（后退/前进/刷新/复制桥地址/关闭本页）；
    ② 桥状态行改 30dp 可点行：6dp 状态圆点（`updateBridgeDot()` 在跑绿/否则红）+ 12sp `textWeak` 单行状态，点开 `showBridgeInfo()` 查看地址/token 路径/请求头；
-   ③ 底栏改 hairline + `canvasWeak` 底 4 个 44dp `Ui.ghostButton`（后退/前进/刷新/关页），去硬编码色和旧 emoji，全部走 `Palette` tokens + `Ui` 工厂。`versionCode 85`。
+   ③ 底栏改 hairline + `canvasWeak` 底 4 个 44dp `Ui.ghostButton`（后退/前进/刷新/关页），去硬编码色和旧 emoji，全部走 `Palette` tokens + `Ui` 工厂。`versionCode 85`
+→ 86=0.24.3 修「浏览器页按关页后整个壳关闭回桌面」：根因 `BrowserActivity` 是 `singleTask`，常自成一个 task，原关页只 `finish()` 把自己 task 收掉系统即回桌面（首页 task 与桥进程都还活着）；现 `closePage()` = `finish()` + `backToHome()`（`REORDER_TO_FRONT` 拉回首页），底栏「关页」与 ⋯ 菜单「关闭本页」共用，桥仍常驻。`versionCode 86`。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
@@ -415,7 +417,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 
 ## 8. UI 重设计后续待办（0.24.x，新会话从这里续）
 
-> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
+> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
 
 1. ~~**Phase 3b：统一 `BrowserActivity` 外观**~~ ✅（0.24.2，ver 85，见 §3.3）：
    - 52dp 顶栏（`ic_back` 返回首页 + 圆角地址胶囊 + 刷新 + 更多菜单）、30dp 可点桥状态行（圆点 + 12sp 状态，点开详情）、底栏 4 个 44dp `Ui.ghostButton`；常驻页/`themeGen`/读桥/`StayClient`/`onNewIntent` 逻辑零改动。
