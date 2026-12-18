@@ -401,3 +401,20 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 4. **改完代码必须同步更新本说明书**（见顶部强制条款），并 `versionCode +1`。
 5. **0.24.0 UI 规范**：取色一律 `Palette` 新 tokens（`canvas/canvasWeak/codeBand/surfaceStrong/text/bodyText/textWeak/textTertiary/border/accent/onAccent/link/error/success`）；圆角/描边/水波/按钮一律走 `Ui` 工厂方法**每次新建 Drawable**（禁止共享可变 GradientDrawable）；1px 物理像素 hairline 用 `Ui.hairline()`；图标视觉 20–24dp 但 `ImageButton` 触控区 44–48dp；列表项最小高度而非固定高度以兼容字体放大；状态下沉到输入区上方，顶栏只留导航+标题；不引入 Compose/AndroidX/Gradle/第三方库，不动 `WatchService/BridgeServer/ChatActivity` 业务链路。
 6. **不追上游新版本**：升级 OpenCode 前先过 §4.1 检查表；不要为了「用上新特性」升级，也不要把 server 能力的活挪回客户端做。
+
+## 8. UI 重设计后续待办（0.24.x，新会话从这里续）
+
+> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
+
+1. **Phase 3b：统一 `BrowserActivity` 外观**（唯一还没换新皮肤的页面）
+   - 保留现有业务不动：常驻页（`singleTask` + 静态 `live`/`attach/detachWeb`）、`themeGen` 跟随主题重建、WebView cookie/登录态、读桥 `127.0.0.1:4098` 与 `BridgeServer` 所有逻辑。
+   - 只改视图外观：52dp 顶栏（44dp `ic_back` 返回首页 + 地址栏/标题 + 刷新/更多图标按钮按需）、圆角输入区/按钮改走 `Palette` 新 tokens 与 `Ui` 工厂、状态行/桥状态提示统一 12–13sp `textWeak/textTertiary`，去硬编码色和旧 emoji。
+   - 注意 D8：只能用 lambda / static 具名内部类（`StayClient` 已是 static）；`ImageButton` 若在可点容器内需 `setFocusable(false)` 防吞父级点击。
+   - 清单版本号升到 85（versionName 可继续 `0.24.x`）。
+2. **Phase 4：轻量回归**（不搭测试框架，真机手动过一遍）
+   - 聊天页：打开会话、发送、流式、Markdown 表格/代码块/复制、翻页、草稿恢复。
+   - 发送中：停止、排队发送（运行中再发一条）、权限审批、提问表单、失败重试。
+   - 首页：点行进会话、长按改名/删除、行尾 ⋯ 菜单、搜索过滤与清空、空态、抽屉各入口、主题三态切换后各页重建与持久化。
+   - 浏览器：打开页、地址栏跳转、后退/前进/刷新、读桥状态行、`/browser/status|text|open|eval` 走桥实测、关页不杀桥、停桥后状态恢复。
+   - 回归发现的问题单独小版本修，不顺手重构其他模块。
+3. **收尾**：全部通过后把本文件 §8 标成完成，确认 `AndroidManifest.xml` 版本、`DEVELOPER.md` 同步、工作区干净已推送。
