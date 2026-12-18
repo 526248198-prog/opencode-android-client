@@ -72,12 +72,13 @@
 - 崩溃日志（0.21.0，`CrashLogger.java`）：Termux 侧看不到本 App 的 logcat（无 root/adb），闪退无从定位。`CrashLogger.install(ctx)` 幂等装 `Thread.setDefaultUncaughtExceptionHandler`（三个 Activity 的 `onCreate` 都调，且在任何 UI 之前），崩溃时把 时间/线程/机型/Android 版本/应用版本 + 完整堆栈写到 `/sdcard/Download/opencode/crash-<ms>.txt`（Termux 可读，失败退回 App 私有目录），再交回系统原处理器。列表页底部第二行 `🐞 查看崩溃日志` 按钮**仅在检测到 crash 文件时出现**（`onResume` 刷新），点开弹窗看内容（可选中/`复制全文`）。
 - 全部网络请求走后台线程 + `runOnUiThread` 回主线程；零第三方依赖，只用 `HttpURLConnection` + `org.json`。
 - UI 改版（0.23.0，只动布局/视图，接口与逻辑零改动）：
-  - 会话卡片：不再拼 `"\n"` 字符串走 `simple_list_item_1`；改 `SessionRow`（id/title/meta/searchText/state）+ `SessionAdapter`（static）+ `RowView`（static，`Palette.card()` 圆角底 + `cardBorder()` 1dp 描边，左侧 3dp 竖条：绿=刚完成、蓝=在等、灰=普通）。标题 16sp 主色单行省略，次级行 12sp 灰色（状态 · 时间 · 模型 · tokens/费用），状态 emoji 从标题前缀挪到次级行开头。
+  - 会话卡片：不再拼 `"\n"` 字符串走 `simple_list_item_1`；改 `SessionRow`（id/title/meta/searchText/state）+ `SessionAdapter`（static）+ `RowView`（static，`Palette.card()` 圆角底 + `cardBorder()` 1dp 描边，左侧 3dp 竖条：绿=刚完成、蓝=在等、灰=普通）。标题 16sp 主色单行省略，第二行 12sp 灰字（状态 · 时间 · tokens/费用），第三行 11sp 弱化模型名；状态 emoji 从标题前缀挪到第二行开头。
   - 搜索：列表上方 `EditText` + `SearchWatcher`（static）→ `onSearchChanged()` → `applyFilter()` 本地过滤（标题+次级行包含匹配，不区分大小写，不额外发请求）；`allRows` 全量、`shownRows` 过滤后（适配器持 `shownRows`）。状态行显示「共 N 个」或「筛选出 X / N 个」。
   - 顶部：标题右侧 `⟳`（刷新，44dp）+ 主题按钮；`＋ 新建会话` 改为整行 52dp 主色按钮（`Palette.accent()` + `onAccent`）。
-  - 底部收拢：常驻一行 `🌐 浏览器` + `⚙ 连接/诊断 ▾` + 版本号小字；`SERVE_CMD` 小字、`复制指令`、`安装更新`、`停桥`、`🐞 查看崩溃日志` 收进 `diagBox`（默认 GONE，`setDiagExpanded()` 切换）。**加载失败时自动展开**（`loadSessions` catch 里调 `setDiagExpanded(true)`），救急路径仍一步到位；有崩溃日志/桥在跑时在 `diagToggle` 文本上外露提示 `🐞` / `桥运行中`（`onResume` 刷新）。
-  - ListView：透明分隔 + 8dp 间距、`setDrawSelectorOnTop(true)` + `Palette.highlight()` 选中态。
+  - 底部收拢：常驻一行 `🌐 浏览器` + `⚙ 连接/诊断` + 版本号小字。**0.23.1 改用标准 `AlertDialog`**（`showDiagDialog()`）：`SERVE_CMD` 可选中文本 + `复制启动指令` / `安装更新` / `停桥`（桥活着才显示）/ `🐞 查看崩溃日志`（有日志才显示）+ 固定 `关闭` 按钮，点外部/返回也能收（0.23.0 的内联折叠面板「怎么收回去」不明显，废弃）。`refreshDiagLabel(failed)` 更新按钮文案：有崩溃日志加 `🐞`、桥在跑加 `· 桥运行中`、连接失败转 `Palette.error()` 红字；加载失败时状态行提示「点「连接/诊断」复制指令去 Termux 跑」，不再自动展开。
+  - ListView：透明分隔 + 8dp 间距，选中态透明；按下反馈改由 `RowView` 背景 `RippleDrawable(Palette.highlight(), 卡片底, null)` 提供（0.23.0 的 `drawSelectorOnTop` 灰色选中块会残留在一项上）。
   - 列表项点击：`r.state == STATE_DONE` 时置回 `NONE`（等结果态不动）。
+  - 次级行顺序（0.23.1 修正）：第二行固定为「状态 · 时间 · tokens · 费用」（最多 2 行，`textSecondary` 色，**不再被长模型名挤掉**），模型名单独放第三行（11sp `textMuted`，空则隐藏）；左侧竖条高度 46dp。
 
 ### 3.2 ChatActivity.java（聊天页）
 
@@ -325,6 +326,10 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
   ② 底部底栏收拢：只留 `🌐 浏览器` + `⚙ 连接/诊断` + 版本号，启动指令/复制指令/安装更新/停桥/崩溃日志折进可展开面板（`setDiagExpanded`），**列表加载失败自动展开**、有崩溃/桥在跑时 toggle 上外露提示；
   ③ 聊天页：模型/Agent/思考三行合并成一行可点参数摘要条（`paramChip` + 可折叠 `paramBox`，原 Spinner 实例与逻辑不变，新增 static `AgentSelectListener` 刷新摘要），`diffBtn` 由 44dp Button 改成 12sp 轻量文字条（无改动弱化色、有改动显示文件数与 +/−）。
   `versionCode 80`）。
+→ 81=0.23.1 修 0.23.0 两处体验问题（用户反馈「底栏点开收不回去不明显」「列表看不到 token」）：
+  ① 底部「连接/诊断」由内联折叠面板改为标准 `AlertDialog`（`showDiagDialog()`，固定「关闭」+ 点外部/返回可收；里面启动指令可选中、复制启动指令/安装更新/停桥/崩溃日志按钮，点安装/停桥/崩溃先 dismiss）；`refreshDiagLabel(failed)` 维护按钮外露提示与失败红字；
+  ② 会话卡片次级行重排：第二行「状态 · 时间 · tokens · 费用」（最多 2 行，不再被长模型名挤成 `tokens 18…`），模型名下移第三行弱化；左侧竖条 46dp；
+  ③ 顺带修：顶部刷新由 Button 改紧凑 TextView 40dp（原把「OpenCode 会话」挤成两行）；ListView 去掉 `drawSelectorOnTop` 灰块残留，按下反馈改 `RippleDrawable`；`setBusy` 加 alpha 反馈。`versionCode 81`）。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。

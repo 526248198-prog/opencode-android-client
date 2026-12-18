@@ -194,13 +194,10 @@ public class MainActivity extends Activity {
     }
 
     private TextView statusView;
-    private Button refreshBtn;
+    private TextView refreshBtn;
     private Button newBtn;
-    private Button stopBridgeBtn;
     private Button themeBtn; // 0.22.0 配色切换
-    private Button crashBtn; // 崩溃日志入口（0.21.0），有日志才显示
-    private Button diagToggle; // 0.23.0：连接/诊断折叠入口（启动指令/安装更新/停桥/崩溃日志）
-    private LinearLayout diagBox;
+    private Button diagToggle; // 0.23.0：连接/诊断入口（点击弹窗：启动指令/复制/安装更新/停桥/崩溃日志）
     private EditText searchBox;
     private ListView listView;
     private SessionAdapter adapter;
@@ -208,7 +205,6 @@ public class MainActivity extends Activity {
     private final ArrayList<SessionRow> allRows = new ArrayList<>();
     private final ArrayList<SessionRow> shownRows = new ArrayList<>();
     private String searchQuery = "";
-    private boolean diagExpanded = false;
     // 跑完叫你（功能2）：在等结果的会话 + 刚完成的绿勾 + 15秒轮询
     private final android.os.Handler doneHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable doneTask = null;
@@ -324,28 +320,44 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("OpenCode 会话");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTextColor(Palette.textPrimary());
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        refreshBtn = new Button(this);
+        // 刷新：紧凑小方块（原 Button 默认最小宽度太大，把标题挤成两行）
+        refreshBtn = new TextView(this);
         refreshBtn.setText("⟳");
         refreshBtn.setContentDescription("刷新会话列表");
-        refreshBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        refreshBtn.setMinHeight(dp(44));
-        refreshBtn.setMinimumWidth(dp(44));
-        refreshBtn.setPadding(dp(4), 0, dp(4), 0);
-        titleRow.addView(refreshBtn);
+        refreshBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        refreshBtn.setTextColor(Palette.textSecondary());
+        refreshBtn.setGravity(Gravity.CENTER);
+        refreshBtn.setMinWidth(dp(40));
+        refreshBtn.setMinHeight(dp(40));
+        refreshBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+        android.graphics.drawable.GradientDrawable rbg =
+                new android.graphics.drawable.GradientDrawable();
+        rbg.setColor(Palette.card());
+        rbg.setCornerRadius(dp(10));
+        rbg.setStroke(dp(1), Palette.cardBorder());
+        refreshBtn.setBackground(rbg);
+        LinearLayout.LayoutParams rfLp = new LinearLayout.LayoutParams(
+                dp(40), dp(40));
+        rfLp.rightMargin = dp(6);
+        titleRow.addView(refreshBtn, rfLp);
         refreshBtn.setOnClickListener(v -> loadSessions());
 
         themeBtn = new Button(this);
         themeBtn.setText(Palette.currentLabel());
         themeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        themeBtn.setMinHeight(dp(44));
-        themeBtn.setMinimumWidth(dp(56));
-        themeBtn.setPadding(dp(6), 0, dp(6), 0);
-        titleRow.addView(themeBtn);
+        themeBtn.setMinHeight(dp(40));
+        themeBtn.setMinimumWidth(dp(44));
+        themeBtn.setPadding(dp(4), 0, dp(4), 0);
+        LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+        titleRow.addView(themeBtn, thLp);
         themeBtn.setOnClickListener(v -> {
             Palette.cycle(this);
             Toast.makeText(this, "配色：" + Palette.currentLabel(), Toast.LENGTH_SHORT).show();
@@ -395,8 +407,8 @@ public class MainActivity extends Activity {
         listView.setDividerHeight(dp(8));
         listView.setClipToPadding(false);
         listView.setPadding(0, dp(4), 0, dp(8));
-        listView.setSelector(new android.graphics.drawable.ColorDrawable(Palette.highlight()));
-        listView.setDrawSelectorOnTop(true);
+        listView.setSelector(new android.graphics.drawable.ColorDrawable(0x00000000));
+        listView.setDrawSelectorOnTop(false);
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         lLp.topMargin = dp(4);
@@ -420,8 +432,8 @@ public class MainActivity extends Activity {
             return true;
         });
 
-        // 0.23.0：底栏收拢。浏览器是常用功能直接留；启动指令/安装更新/停桥/崩溃日志
-        // 低频运维项折进「连接/诊断」面板（加载失败时自动展开，不影响救急路径）。
+        // 0.23.0：底栏只留常用入口：🌐 浏览器 + ⚙ 连接/诊断（点击弹标准对话框，
+        // 启动指令/复制/安装更新/停桥/崩溃日志都在里面；对话框有「关闭」和点外部收起，好找）
         LinearLayout foot = new LinearLayout(this);
         foot.setOrientation(LinearLayout.VERTICAL);
         foot.setPadding(dp(0), dp(6), dp(0), dp(2));
@@ -442,12 +454,13 @@ public class MainActivity extends Activity {
                 new android.content.Intent(this, BrowserActivity.class)));
 
         diagToggle = new Button(this);
-        diagToggle.setText("⚙ 连接/诊断 ▾");
+        diagToggle.setText("⚙ 连接/诊断");
         diagToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         diagToggle.setMinHeight(dp(44));
         LinearLayout.LayoutParams dtLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
         dtLp.leftMargin = dp(6);
         footRow.addView(diagToggle, dtLp);
+        diagToggle.setOnClickListener(v -> showDiagDialog());
 
         // 0.21.10：版本号小字，装没装上、装的是哪版一眼能看出来
         TextView verTv = new TextView(this);
@@ -459,89 +472,6 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         foot.addView(footRow);
-
-        diagBox = new LinearLayout(this);
-        diagBox.setOrientation(LinearLayout.VERTICAL);
-        android.graphics.drawable.GradientDrawable diagBg =
-                new android.graphics.drawable.GradientDrawable();
-        diagBg.setColor(Palette.card());
-        diagBg.setCornerRadius(dp(10));
-        diagBg.setStroke(dp(1), Palette.cardBorder());
-        diagBox.setBackground(diagBg);
-        diagBox.setPadding(dp(10), dp(8), dp(10), dp(10));
-        LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dbLp.topMargin = dp(6);
-        foot.addView(diagBox, dbLp);
-        diagBox.setVisibility(View.GONE);
-        diagToggle.setOnClickListener(v -> setDiagExpanded(!diagExpanded));
-
-        TextView cmdView = new TextView(this);
-        cmdView.setText(SERVE_CMD);
-        cmdView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        cmdView.setTextColor(Palette.textMuted());
-        diagBox.addView(cmdView);
-
-        LinearLayout diagRow = new LinearLayout(this);
-        diagRow.setOrientation(LinearLayout.HORIZONTAL);
-        diagRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams drLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        drLp.topMargin = dp(6);
-        diagBox.addView(diagRow, drLp);
-
-        Button copyBtn = new Button(this);
-        copyBtn.setText("复制指令");
-        copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        copyBtn.setMinHeight(dp(44));
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        cbLp.rightMargin = dp(4);
-        diagRow.addView(copyBtn, cbLp);
-        copyBtn.setOnClickListener(v -> {
-            try {
-                android.content.ClipboardManager cm =
-                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("opencode", SERVE_CMD));
-                Toast.makeText(this, "已复制，去 Termux 粘贴回车就行", Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "复制失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        Button updateBtn = new Button(this);
-        updateBtn.setText("安装更新");
-        updateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        updateBtn.setMinHeight(dp(44));
-        LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        ubLp.leftMargin = dp(4);
-        diagRow.addView(updateBtn, ubLp);
-        updateBtn.setOnClickListener(v -> installUpdate());
-
-        stopBridgeBtn = new Button(this);
-        stopBridgeBtn.setText("停桥");
-        stopBridgeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        stopBridgeBtn.setMinHeight(dp(44));
-        LinearLayout.LayoutParams stbLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        stbLp.leftMargin = dp(4);
-        diagRow.addView(stopBridgeBtn, stbLp);
-        stopBridgeBtn.setVisibility(Button.GONE);
-        stopBridgeBtn.setOnClickListener(v -> {
-            BrowserActivity.stopLive();
-            stopBridgeBtn.setVisibility(Button.GONE);
-            Toast.makeText(this, "桥已停", Toast.LENGTH_SHORT).show();
-        });
-
-        // 崩溃日志入口（0.21.0）：平时隐藏，检测到 crash-*.txt 才出现
-        crashBtn = new Button(this);
-        crashBtn.setText("🐞 查看崩溃日志");
-        crashBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        crashBtn.setMinHeight(dp(44));
-        LinearLayout.LayoutParams cb2Lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
-        cb2Lp.topMargin = dp(4);
-        diagBox.addView(crashBtn, cb2Lp);
-        crashBtn.setVisibility(Button.GONE);
-        crashBtn.setOnClickListener(v -> showCrashLog());
 
         setContentView(root);
         loadSessions();
@@ -562,24 +492,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         listVisible = true;
-        if (stopBridgeBtn != null) {
-            boolean on = false;
-            try { on = BrowserActivity.liveOn(); } catch (Exception ignored) { }
-            stopBridgeBtn.setVisibility(on ? Button.VISIBLE : Button.GONE);
-        }
-        boolean hasCrash = false;
-        if (crashBtn != null) {
-            try { hasCrash = CrashLogger.latest(this) != null; } catch (Exception ignored) { }
-            crashBtn.setVisibility(hasCrash ? Button.VISIBLE : Button.GONE);
-        }
-        // 0.23.0：折叠后也要有外露提示（有崩溃日志 / 桥在跑）
-        if (diagToggle != null) {
-            String t = "⚙ 连接/诊断";
-            if (hasCrash) t += " 🐞";
-            if (stopBridgeBtn != null && stopBridgeBtn.getVisibility() == Button.VISIBLE) t += " · 桥运行中";
-            t += diagExpanded ? " ▴" : " ▾";
-            diagToggle.setText(t);
-        }
+        refreshDiagLabel(false);
         loadSessions(); // 回来即重拉，刚完成的绿勾第一时间可见
         WatchService.ensureStarted(this); // 0.22.6：还有在等项但兜底服务没在跑（进程被杀过）就补起
         startDoneWatch();
@@ -657,19 +570,130 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 0.23.0：展开/收起底部「连接/诊断」面板。加载失败时自动展开，方便直接复制启动指令。 */
-    private void setDiagExpanded(boolean expanded) {
-        diagExpanded = expanded;
-        if (diagBox != null) diagBox.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        if (diagToggle != null) {
-            boolean hasCrash = crashBtn != null && crashBtn.getVisibility() == View.VISIBLE;
-            boolean bridge = stopBridgeBtn != null && stopBridgeBtn.getVisibility() == View.VISIBLE;
-            String t = "⚙ 连接/诊断";
-            if (hasCrash) t += " 🐞";
-            if (bridge) t += " · 桥运行中";
-            t += expanded ? " ▴" : " ▾";
-            diagToggle.setText(t);
+    /** 0.23.0：底栏「连接/诊断」按钮外露提示（有崩溃日志 / 桥在跑 / 连接失败）。 */
+    private void refreshDiagLabel(boolean failed) {
+        if (diagToggle == null) return;
+        boolean hasCrash = false;
+        boolean bridge = false;
+        try { hasCrash = CrashLogger.latest(this) != null; } catch (Exception ignored) { }
+        try { bridge = BrowserActivity.liveOn(); } catch (Exception ignored) { }
+        String t = "⚙ 连接/诊断";
+        if (hasCrash) t += " 🐞";
+        if (bridge) t += " · 桥运行中";
+        diagToggle.setText(t);
+        try {
+            diagToggle.setTextColor(failed ? Palette.error() : Palette.textPrimary());
+        } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * 0.23.0：连接/诊断对话框（0.23.1：由内联折叠面板改成标准对话框——
+     * 折叠面板「怎么收回去」不明显，对话框有固定「关闭」按钮和点外部/返回键收起）。
+     * 里面：启动指令（可选中复制）、复制启动指令、安装更新、停桥（桥活着才显示）、崩溃日志（有才显示）。
+     */
+    private void showDiagDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(4));
+
+        TextView hint = new TextView(this);
+        hint.setText("服务器没跑？复制下面指令到 Termux 粘贴回车：");
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hint.setTextColor(Palette.textSecondary());
+        box.addView(hint);
+
+        TextView cmdView = new TextView(this);
+        cmdView.setText(SERVE_CMD);
+        cmdView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cmdView.setTextColor(Palette.textPrimary());
+        cmdView.setTextIsSelectable(true);
+        android.graphics.drawable.GradientDrawable cb =
+                new android.graphics.drawable.GradientDrawable();
+        cb.setColor(Palette.codeBg());
+        cb.setCornerRadius(dp(8));
+        cmdView.setBackground(cb);
+        cmdView.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cLp.topMargin = dp(6);
+        box.addView(cmdView, cLp);
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("连接/诊断")
+                .setView(box)
+                .setPositiveButton("关闭", null)
+                .create();
+
+        Button copyBtn = new Button(this);
+        copyBtn.setText("复制启动指令");
+        copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        copyBtn.setMinHeight(dp(48));
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        b1.topMargin = dp(10);
+        box.addView(copyBtn, b1);
+        copyBtn.setOnClickListener(v -> {
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("opencode", SERVE_CMD));
+                Toast.makeText(this, "已复制，去 Termux 粘贴回车就行", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "复制失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        Button updateBtn = new Button(this);
+        updateBtn.setText("安装更新");
+        updateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        updateBtn.setMinHeight(dp(48));
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        b2.topMargin = dp(4);
+        box.addView(updateBtn, b2);
+        updateBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            installUpdate();
+        });
+
+        boolean bridge = false;
+        try { bridge = BrowserActivity.liveOn(); } catch (Exception ignored) { }
+        if (bridge) {
+            Button stopBtn = new Button(this);
+            stopBtn.setText("停桥（浏览器读桥运行中）");
+            stopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            stopBtn.setMinHeight(dp(48));
+            LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            b3.topMargin = dp(4);
+            box.addView(stopBtn, b3);
+            stopBtn.setOnClickListener(v -> {
+                BrowserActivity.stopLive();
+                refreshDiagLabel(false);
+                Toast.makeText(this, "桥已停", Toast.LENGTH_SHORT).show();
+                dlg.dismiss();
+            });
+        }
+
+        boolean hasCrash = false;
+        try { hasCrash = CrashLogger.latest(this) != null; } catch (Exception ignored) { }
+        if (hasCrash) {
+            Button crashBtn = new Button(this);
+            crashBtn.setText("🐞 查看崩溃日志");
+            crashBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            crashBtn.setMinHeight(dp(48));
+            LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            b4.topMargin = dp(4);
+            box.addView(crashBtn, b4);
+            crashBtn.setOnClickListener(v -> {
+                dlg.dismiss();
+                showCrashLog();
+            });
+        }
+
+        dlg.show();
     }
 
     private void onSearchChanged(String q) {
@@ -847,7 +871,9 @@ public class MainActivity extends Activity {
 
     private void setBusy(boolean busy) {
         refreshBtn.setEnabled(!busy);
+        refreshBtn.setAlpha(busy ? 0.4f : 1f);
         newBtn.setEnabled(!busy);
+        newBtn.setAlpha(busy ? 0.6f : 1f);
     }
 
     private void loadSessions() {
@@ -897,13 +923,17 @@ public class MainActivity extends Activity {
                         if (meta.length() > 0) meta.append(" · ");
                         meta.append(when);
                     }
-                    if (!model.isEmpty()) {
-                        if (meta.length() > 0) meta.append(" · ");
-                        meta.append(model);
-                    }
+                    // 0.23.1：tokens/费用固定放第二行且优先展示——0.23.0 把模型放前面，
+                    // 结果长模型名把 tokens 挤成「tokens 18…」看不见了；模型挪到第三行。
                     String extra = sessionCostLine(s); // " · tokens 4.6万 · $0.12" 或 ""
-                    r.meta = meta + extra;
-                    r.searchText = (r.title + " " + r.meta).toLowerCase(Locale.ROOT);
+                    if (!extra.isEmpty()) {
+                        if (meta.length() > 0) meta.append(" · ");
+                        String costPart = extra.startsWith(" · ") ? extra.substring(3) : extra.trim();
+                        meta.append(costPart);
+                    }
+                    r.meta = meta.toString();
+                    r.modelInfo = model;
+                    r.searchText = (r.title + " " + r.meta + " " + model).toLowerCase(Locale.ROOT);
                     rows.add(r);
                 }
                 runOnUiThread(() -> {
@@ -912,17 +942,18 @@ public class MainActivity extends Activity {
                     allRows.addAll(rows);
                     applyFilter();
                     updateListStatus();
+                    refreshDiagLabel(false);
                     setBusy(false);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     setBusy(false);
+                    refreshDiagLabel(true);
                     // 0.22.10：服务器可能只是被系统暂时冻住，别让用户手动刷新/重启。
                     if (listVisible && sessionsRetry < 4) {
                         sessionsRetry++;
                         statusView.setText("加载失败：" + e.getMessage()
                                 + "，3 秒后自动重试（" + sessionsRetry + "/4）…");
-                        setDiagExpanded(true); // 0.23.0：连不上时直接把启动指令露出来
                         if (sessionsRetryTask != null) doneHandler.removeCallbacks(sessionsRetryTask);
                         sessionsRetryTask = () -> {
                             sessionsRetryTask = null;
@@ -931,8 +962,7 @@ public class MainActivity extends Activity {
                         doneHandler.postDelayed(sessionsRetryTask, 3000);
                     } else {
                         statusView.setText("加载失败：" + e.getMessage()
-                                + "，请确认服务器开着；复制下方指令去 Termux 跑");
-                        setDiagExpanded(true);
+                                + "，请确认服务器开着；点「连接/诊断」复制指令去 Termux 跑");
                     }
                 });
             }
@@ -1124,7 +1154,8 @@ public class MainActivity extends Activity {
         static final int STATE_AWAIT = 2;
         String id;
         String title;
-        String meta;
+        String meta;      // 状态 · 时间 · tokens · 费用（优先展示，最多两行）
+        String modelInfo; // 模型名（第三行弱化）
         String searchText;
         int state = STATE_NONE;
     }
@@ -1138,6 +1169,7 @@ public class MainActivity extends Activity {
     static class RowView extends LinearLayout {
         private final TextView titleView;
         private final TextView metaView;
+        private final TextView modelView;
         private final View strip;
 
         RowView(android.content.Context ctx) {
@@ -1153,7 +1185,7 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             strip = new View(ctx);
-            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(dpC(ctx, 3), dpC(ctx, 34));
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(dpC(ctx, 3), dpC(ctx, 46));
             sLp.rightMargin = dpC(ctx, 10);
             inner.addView(strip, sLp);
 
@@ -1170,12 +1202,21 @@ public class MainActivity extends Activity {
 
             metaView = new TextView(ctx);
             metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            metaView.setSingleLine(true);
+            metaView.setMaxLines(2);
             metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             mLp.topMargin = dpC(ctx, 4);
             col.addView(metaView, mLp);
+
+            modelView = new TextView(ctx);
+            modelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            modelView.setSingleLine(true);
+            modelView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams mdLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            mdLp.topMargin = dpC(ctx, 2);
+            col.addView(modelView, mdLp);
         }
 
         void bind(SessionRow r) {
@@ -1184,13 +1225,22 @@ public class MainActivity extends Activity {
             bg.setColor(Palette.card());
             bg.setCornerRadius(dpC(getContext(), 12));
             bg.setStroke(dpC(getContext(), 1), Palette.cardBorder());
-            setBackground(bg);
+            // 用 Ripple 做按下的水波反馈（之前 drawSelectorOnTop 的选中灰底会一直留在某一项上）
+            android.content.res.ColorStateList ripple =
+                    android.content.res.ColorStateList.valueOf(Palette.highlight());
+            setBackground(new android.graphics.drawable.RippleDrawable(ripple, bg, null));
 
             titleView.setText(r.title);
             titleView.setTextColor(Palette.textPrimary());
             metaView.setText(r.meta);
-            metaView.setTextColor(r.state == SessionRow.STATE_NONE
-                    ? Palette.textMuted() : Palette.textSecondary());
+            metaView.setTextColor(Palette.textSecondary());
+            if (r.modelInfo == null || r.modelInfo.isEmpty()) {
+                modelView.setVisibility(GONE);
+            } else {
+                modelView.setVisibility(VISIBLE);
+                modelView.setText(r.modelInfo);
+                modelView.setTextColor(Palette.textMuted());
+            }
 
             android.graphics.drawable.GradientDrawable sg =
                     new android.graphics.drawable.GradientDrawable();
