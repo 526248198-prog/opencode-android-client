@@ -44,13 +44,15 @@
     ├── debug.keystore            # 调试签名，勿删！删了则更新包无法覆盖安装
     ├── OpenCodeClient.apk        # 构建产物（重新构建会覆盖）
     ├── res/values/               # strings.xml / styles.xml（主题 AppTheme）
+    ├── res/drawable/             # 0.24.0：19 个矢量图标 ic_*.xml（24dp viewport，着色由 Ui.tinted 完成）
     └── src/java/com/opencode/client/
         ├── MainActivity.java     # 会话列表页
         ├── ChatActivity.java     # 聊天页
         ├── WatchService.java     # 0.22.6：前台 Service 兜底（跑完叫你，App 被杀后仍提醒）
         ├── CrashLogger.java      # 进程级崩溃日志（0.21.0：闪退写 Download/opencode/crash-*.txt）
         ├── AppLog.java           # 运行日志（0.22.10：断线/重连/请求失败写 Download/opencode/app.log）
-        ├── Palette.java          # 深色模式调色板（0.22.0：语义色 + 三态模式）
+        ├── Palette.java          # 设计系统调色板（0.24.0：OpenCode tokens + 三态模式，旧语义名兼容映射）
+        ├── Ui.java               # 0.24.0：纯 UI 小工具（圆角/水波/hairline/图标按钮/药丸按钮/ghost）
         ├── Edge.java             # 系统栏/键盘内边距（0.22.3：edge-to-edge 适配）
         └── BrowserActivity.java  # 浏览器页（0.17.0；0.18.0 起带读桥）
         └── BridgeServer.java     # 读桥（0.18.0：127.0.0.1:4098，随浏览器页生死）```
@@ -94,6 +96,18 @@
 - 标题行费用/待办写法（V1 存档，端点已变，见上）：旧 `GET /session/:id` 直取、`GET /session/:id/todo`、`updateTitle()` 单写者规则不变。
 - 工具状态行格式：`[⏳|🔧|✅|❌] 工具名 [pending|running|completed|error] 标题`，error 截 200 字附原文。
 - 工具输出可见（0.22.5）：工具行原来只有一行状态，AI 跑了什么、结果是什么根本看不到（`state.content` 实测单条最大 12KB，shell/read 尤其大）。现 `addPartView()` 的 **tool 分支**里，`state.status=="completed"` 且 `state.content` 非空时，在工具行下渲染 `addToolOutput()`：**只针对历史渲染路径**（工具输出常来自 `loadHistory()` 重拉，流式/事件路径零改动——running 期间 `state.content` 为 null 本来也不会渲染）。`state.content` 实测为 `{type:"text",text:"…"}` 数组，逐项取 `.text` 拼接（兼容非对象项与字符串形态），等宽 13sp + `Palette.codeBg()`，**默认折叠 3 行**（`maxLines=3` + END 省略），下方 11sp 灰字「▸ 工具输出（点展开）/ ▾ 工具输出（点收起）」切换；长按输出区复制全文（`makeCopyable` 拿的是 TextView 全文，`maxLines` 只影响显示）。空数组/空拼接不渲染，免空占位。验收：跑 `ls` 与一条长输出 `grep`，折叠 3 行、展开不炸滚动、长按复制全文。
+- **UI 重设计 Phase 2（0.24.0，只动视图外观，SSE/发送/审批/提问/草稿/翻页逻辑零改动）**：
+  - 顶栏 52dp：`ImageButton` 返回（44dp 触控/22dp 图标）+ 16sp medium 单行会话标题 + 底部 1px hairline；`statusView` 仅保留字段兼容旧写法、不挂进视图树（顶栏不再显示状态）。
+  - 上下文栏：`paramChip`（13sp textWeak）+ `paramArrow` 组成 40dp 高摘要条，点开收起 `paramBox`（圆角描边 canvasWeak 面板，内含原有三个 Spinner 实例与原 static 监听器）；`diffBtn` 12sp textTertiary/Weak 轻量文字；模型搜索按钮改 44dp `ic_search` 图标。
+  - 消息区：滚动条隐藏、`jumpBtn` 改 40dp 圆形悬浮图标按钮（`ic_arrow_down`），`earlierBtn` 改 ghost 文字「加载更早记录」。
+  - 消息渲染：用户消息右对齐圆角 18dp `userBubble` 气泡（左缩进 52dp、左右 14/上下 10 padding、`tag="role:user"`）；助手消息全宽无气泡（`tag="role:assistant"`、段间 20dp）；去掉「我/AI」角色行；正文 15sp `bodyText` 行距 3dp；空回复占位/失败提示 13sp 无气泡；工具行/附件占位 12–13sp 圆角 8dp `codeBand`；工具输出标题移到输出上方、折叠 2 行、12sp mono。
+  - 流式渲染：`ensureBubble`/`appendDelta`/`setPartText` 同步无气泡助手样式（15sp bodyText），保留 100ms 节流与 `partViews/partBuf` 映射。
+  - Markdown：`renderTextSegments` 第二段起按 `role:user` 决定 WRAP/MATCH；代码块 `addCodeBlock(bubble, code, lang)` 圆角 10dp `codeBand` 描边容器，顶部语言标签 + 40dp `ic_copy` 复制按钮，下方 13sp mono、行距 2dp、横滑隐藏滚动条、长按复制；表格 13sp、单元格 padding 10/6、表头 `surfaceStrong`+medium、表体 canvas、hairline 描边；`addCopyAllButton`/`addCodeCopyIfAny` 改 36dp 高小号幽灵「复制」/「复制代码」文字动作（`ic_copy` 14dp compound drawable）；`applyRichText` 纯文本分支新增轻量行内 Markdown（`formatPlainMarkdown`：`**粗体**`、`` `code` ``、`# ` 标题 1.2x 粗体、`> ` 引用 weak 斜体，去标记符后交给 `setLinkifiedText`）。
+  - 思考块：header 12sp medium `textTertiary` 文案「思考中… ▸/▾」「思考过程 ▸/▾」（去 💭 emoji），内容 13sp `textWeak` + 圆角 8dp `codeBand` + 10/8 padding；保留 6 行折叠与 `ReasonBlock` 登记。
+  - 提问卡片：停靠输入区上方，圆角 16dp canvasWeak 描边；`qc` 子卡圆角 12dp canvas 描边；标题 12sp textTertiary medium、问题 14sp text；选项按钮 14sp medium 左对齐、最小高 44dp、圆角 12dp 水波（选中 accent+onAccent，未选描边）；自定义输入 14sp 圆角描边；`qToggle` 改 ghost 40dp。
+  - 权限审批卡片：停靠输入区上方，圆角 16dp canvasWeak 描边，三个按钮 44dp 高 `Ui.pillButton`（主色/描边/危险）。
+  - 状态行：`statusRow` 位于消息区与输入区之间，`statusText` 13sp textWeak 无底色、`retryBtn` 右侧「↻ 重试」ghost 44dp；文案去 emoji；权限/提问可见时状态横幅隐藏（由卡片自身承载）。
+  - 输入区：悬浮圆角 26dp canvasWeak 描边容器（elevation 1dp），`plusBtn` 40dp `ic_plus`/选中变 `ic_close`，`EditText` 15sp 无底、1–6 行、行距 2dp，`sendBtn` 40dp 圆形 accent 底 `ic_send` 始终可用（V2 busy 支持 steer），`stopBtn` 40dp 圆形描边 `ic_stop` 独立显示在右侧（GONE 默认）。
 - 发送（V1 存档，见上 V2 版）：旧 `POST /session/:id/prompt_async`。
 - 停止反馈（0.13.3）：`abort()` 立即隐藏停止按钮、横幅/标题行显示「⏹️ 已发送停止，等待服务器确认中断…」，`execution.failed` 分支若系手动停止则只 Toast「已停止」；历史里的 `idle{outcome:interrupted}` 渲染为「⏹️ 已停止」（V2 实测 outcome 值为 `interrupted`）。
 - 运行中进展显示（0.13.4，**0.21.9 已改事件驱动，见下条**）：最初 V2 无 part 级 tool SSE 事件，忙时每 3 秒轮询 `GET /api/session/:id/message`，把最新 assistant 消息里 `state.status` 为 `pending/running/streaming` 的 tool part 同步进 `runningTools`（复用 `friendlyToolText` 白名单），因此标题行/横幅实时显示当前工具；预建气泡占位文案为"… AI 正在处理，进行中的工具见上方状态栏 …"，首个 text delta 移除。→ 0.13.5 轮询改取数组头最新 assistant（V2 消息倒序），工具名 `shell` 已映射"⚙️ 正在执行命令"。
@@ -203,6 +217,8 @@
 - **网页深色（尽力而为）**：API 33+ `setAlgorithmicDarkeningAllowed(isDark)`，29–32 `setForceDark(FORCE_DARK_ON/OFF)`，26–28 无 API；站点自带深色时以站点为准，算法暗化的效果不保证。
 - **配色值（浅 → 深）**：`pageBg #F5F5F5→#0F1216`、`surface #FFFFFF→#1B2026`、`textPrimary #222222→#E6EAF0`、`textSecondary #666666→#B2BAC4`、`textMuted #999999→#8B939D`、`rowBg/codeBg #EEEEEE/#F0F0F0→#242A31`、`border #CCCCCC→#3B444E`、`userBubble #DCF8C6→#24402C`、`permBg #FFF3E0→#3A2E1D`、`questionBg #E3F2FD→#16293C`、`error #C62828→#FF7B72`、`okText #2E7D32→#7FD88F`、`interrupted #8D6E63→#C3A69B`、`accent #1976D2→#2F6FD0`、`link #1565C0→#6CB0FF`。
 - **已知限制**：① 主题在 Activity 创建时定死，深浅切换必须重建页面；② 网页暗化依赖 WebView 版本，效果不可控；③ 系统通知/系统弹窗由系统主题决定，App 改不了。
+- **设计系统重定色（0.24.0）**：按 OpenCode 桌面 tokens（`--v2-*`）重写浅/深色值：浅色 canvas `#FFFFFF` / canvasWeak `#FAFAFA` / codeBand `#FAFAFA` / userBubble `#F2F2F2` / surfaceStrong `#EEEEEE` / text `#161616` / bodyText `#242424` / textStrong `#0A0A0A` / textWeak `#5C5C5C` / textTertiary `#6E6E6E` / border `#E6E6E6` / borderStrong `#CCCCCC` / accent `#242424` / link `#3A5BF6`；深色 canvas `#161616` / canvasWeak `#101010` / codeBand `#1C1C1C` / userBubble `#2E2E2E` / surfaceStrong `#3A3A3A` / text `#EDEDED` / bodyText `#DDDDDD` / textStrong `#FAFAFA` / textWeak `#AEAEAE` / textTertiary `#8A8A8A` / border `#2D2D2D` / borderStrong `#454545` / accent `#DBDBDB` / link `#A2BCFF`。新增 `canvas/canvasWeak/codeBand/surfaceStrong/text/bodyText/textStrong/textWeak/textTertiary/borderStrong/success/dangerFill/onAccentRipple` 与 `setMode(ctx, mode)`（设置页三态单选直调，持久化同一份 prefs，`gen++`）；所有旧语义方法名保留并映射到新色，未改版页面自动跟随。`label()` 去掉 emoji。
+- **Ui.java（0.24.0）**：纯 UI 小工具，无内部类：`dp/dpf/hairline()=1px/round/roundStroke/ripple/rippleStroke/rippleBorderless/tinted/iconButton/setIcon/pillButton(BTN_PRIMARY|NEUTRAL|DANGER)/ghostButton/medium()`。**GradientDrawable/RippleDrawable 每次调用都新建实例，禁止多个 View 共享同一可变实例**；`iconButton` 用 padding 实现 44–48dp 触控区与 20–24dp 图标；`tinted` 先 `mutate()` 再 `setTint` 防污染资源缓存。
 - **易漏点（0.22.1 补）**：`Color.parseColor("#…")` 之外还有直接写 `0xFF…` 的 **int 字面量**——表格单元格底色 `0xFFEEEEEE / 0xFFFFFFFF`、行内代码 `BackgroundColorSpan(0xFFF2F2F2)`。0.22.0 只换了 `parseColor`，漏掉这两处，深色下变成「白底浅字」，表格整片像空的（真机截图）。查漏命令：`grep -n '0x[0-9A-Fa-f]\{8\}' *.java`（`Palette.onAccent()` 恒白除外）。
 
 ### 3.5 Edge.java（系统栏内边距 / edge-to-edge，0.22.3）
@@ -277,7 +293,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
   cd "/sdcard/opencode伪安卓版/app"
   bash build-apk.sh
   ```
-  依次做：`aapt2 compile → aapt2 link → javac → d8 → zipalign → apksigner`，产物 `app/OpenCodeClient.apk`。
+  依次做：`aapt2 compile → aapt2 link（--java build/gen 生成 R.java）→ javac（编译 build/gen + src/java）→ d8 → zipalign → apksigner`，产物 `app/OpenCodeClient.apk`。0.24.0 起聊天页用 `R.drawable.ic_*`，构建脚本加 `--java build/gen` 生成 R.java 并纳入 javac 源列表。
 - **工具链（勿升级）**：`build-tools/34.0.4` + `platforms/android-35` 编译 + `platforms/android-33` 链接 + `javac --release 17`。教训：`35.0.1` 的 `aapt2` 在本机报 `Exec format error`，只能用 `34.0.4`（Gloomfall 同款已验证）。
 - **安装**：项目已在手机存储，安装器可直接读取，无须再复制到 Download：
   ```
@@ -330,6 +346,10 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
   ① 底部「连接/诊断」由内联折叠面板改为标准 `AlertDialog`（`showDiagDialog()`，固定「关闭」+ 点外部/返回可收；里面启动指令可选中、复制启动指令/安装更新/停桥/崩溃日志按钮，点安装/停桥/崩溃先 dismiss）；`refreshDiagLabel(failed)` 维护按钮外露提示与失败红字；
   ② 会话卡片次级行重排：第二行「状态 · 时间 · tokens · 费用」（最多 2 行，不再被长模型名挤成 `tokens 18…`），模型名下移第三行弱化；左侧竖条 46dp；
   ③ 顺带修：顶部刷新由 Button 改紧凑 TextView 40dp（原把「OpenCode 会话」挤成两行）；ListView 去掉 `drawSelectorOnTop` 灰块残留，按下反馈改 `RippleDrawable`；`setBusy` 加 alpha 反馈。`versionCode 81`）。
+→ 82=0.24.0 UI 重设计 Phase 2：设计系统 + 聊天页视觉基准（纯 Java Views，零新依赖，业务逻辑零改动）：
+   ① 新增 `Ui.java`（圆角/水波/hairline/图标按钮/药丸/ghost/medium 字重）与 19 个 `res/drawable/ic_*.xml` 矢量图标；`build-apk.sh` 加 `aapt2 link --java build/gen` 生成 R.java；
+   ② `Palette` 按 OpenCode 桌面 tokens 重定色（中性黑白主色、新 tokens、`setMode`），旧语义方法名保留映射；
+   ③ `ChatActivity` 全页视图重排：52dp 顶栏（返回+标题）、参数摘要/改动上下文栏、隐藏滚动条消息区 + 40dp 圆形回到底部、停靠输入区上方的权限/提问卡片、状态行、悬浮圆角 26dp 输入区（＋/输入/发送/独立停止）；消息渲染改用户右侧圆角气泡 + 助手全宽无气泡，代码块带语言标签与复制按钮、表格/思考块/轻量行内 Markdown 统一新样式；状态文案去 emoji；SSE/发送/审批/提问/草稿/翻页/流式节流逻辑未改。`versionCode 82`。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
@@ -356,4 +376,5 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 2. 一次只改一小步，每步在真机编译+安装实测通过再做下一步；修 bug 先在“测试会话”上验证，不动用户重要会话。
 3. 新接口先查 V2 `openapi.json` + 本机实测，禁止按 V1 脑补；改名/删除等危险操作必须二次确认。
 4. **改完代码必须同步更新本说明书**（见顶部强制条款），并 `versionCode +1`。
-5. **不追上游新版本**：升级 OpenCode 前先过 §4.1 检查表；不要为了「用上新特性」升级，也不要把 server 能力的活挪回客户端做。
+5. **0.24.0 UI 规范**：取色一律 `Palette` 新 tokens（`canvas/canvasWeak/codeBand/surfaceStrong/text/bodyText/textWeak/textTertiary/border/accent/onAccent/link/error/success`）；圆角/描边/水波/按钮一律走 `Ui` 工厂方法**每次新建 Drawable**（禁止共享可变 GradientDrawable）；1px 物理像素 hairline 用 `Ui.hairline()`；图标视觉 20–24dp 但 `ImageButton` 触控区 44–48dp；列表项最小高度而非固定高度以兼容字体放大；状态下沉到输入区上方，顶栏只留导航+标题；不引入 Compose/AndroidX/Gradle/第三方库，不动 `WatchService/BridgeServer/ChatActivity` 业务链路。
+6. **不追上游新版本**：升级 OpenCode 前先过 §4.1 检查表；不要为了「用上新特性」升级，也不要把 server 能力的活挪回客户端做。

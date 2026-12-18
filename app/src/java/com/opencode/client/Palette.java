@@ -3,6 +3,7 @@ package com.opencode.client;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.view.View;
@@ -10,11 +11,12 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 
 /**
- * 0.22.0 深色模式调色板（零第三方依赖）。
+ * 0.24.0 设计系统调色板（零第三方依赖）。
  *
- * 以前三个 Activity 里写死 #FFFFFF / #222222 等 30 个色值，深色无从下手。
- * 现在全部色值从这里取语义名（pageBg / surface / textPrimary …），内部存两套值；
- * 模式三态（跟随系统 / 浅色 / 深色）存 SharedPreferences(opencode_theme)。
+ * 0.22.0 起所有颜色从语义名取，内部存浅/深两套值，模式三态（跟随系统/浅色/深色）
+ * 存 SharedPreferences(opencode_theme)。0.24.0 按 OpenCode 桌面 tokens（--v2-*）
+ * 重定色值：中性黑白画布、弱化边框、中性主按钮；旧语义方法全部保留并映射到新色，
+ * 让尚未改版的页面也能一起换上统一配色。
  *
  * 用法：每个 Activity 的 onCreate 里 super.onCreate 之后立刻
  *   Palette.init(this); Palette.apply(this);
@@ -78,21 +80,28 @@ public final class Palette {
 
     /** 循环切换：跟随系统 → 浅色 → 深色 → 跟随系统。返回新模式。 */
     public static int cycle(Context ctx) {
-        mode = (mode + 1) % 3;
+        int m = (mode + 1) % 3;
+        setMode(ctx, m);
+        return m;
+    }
+
+    /** 0.24.0：直接设定主题模式（设置页单选列表用），持久化到同一份 prefs，gen+1。 */
+    public static void setMode(Context ctx, int m) {
+        mode = ((m % 3) + 3) % 3;
         try {
             ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
                     .edit().putInt(KEY_MODE, mode).apply();
         } catch (Exception ignored) {
         }
-        dark = mode == MODE_DARK || (mode == MODE_SYSTEM && systemDark(ctx));
+        dark = mode == MODE_DARK
+                || (mode == MODE_SYSTEM && systemDark(ctx));
         gen++;
-        return mode;
     }
 
     public static String label(int m) {
-        if (m == MODE_LIGHT) return "☀️ 浅色";
-        if (m == MODE_DARK) return "🌙 深色";
-        return "🌓 跟随系统";
+        if (m == MODE_LIGHT) return "浅色";
+        if (m == MODE_DARK) return "深色";
+        return "跟随系统";
     }
 
     public static String currentLabel() {
@@ -139,124 +148,191 @@ public final class Palette {
     }
 
     private static int c(boolean d, String light, String darkHex) {
-        return android.graphics.Color.parseColor(d ? darkHex : light);
+        return Color.parseColor(d ? darkHex : light);
     }
 
-    // ---------- 语义色 ----------
+    // ---------- 设计系统色（0.24.0，来源 OpenCode desktop tokens） ----------
+
+    /** 页面主画布。 */
+    public static int canvas() {
+        return c(dark, "#FFFFFF", "#161616");
+    }
+
+    /** 次级底：输入栏、卡片、面板。 */
+    public static int canvasWeak() {
+        return c(dark, "#FAFAFA", "#101010");
+    }
+
+    /** 代码块 / 工具输出 / 推理块底。 */
+    public static int codeBand() {
+        return c(dark, "#FAFAFA", "#1C1C1C");
+    }
+
+    /** 强底：选中项、chip、表头。 */
+    public static int surfaceStrong() {
+        return c(dark, "#EEEEEE", "#3A3A3A");
+    }
+
+    /** 主文字（标题/控件）。 */
+    public static int text() {
+        return c(dark, "#161616", "#EDEDED");
+    }
+
+    /** 长正文（消息内容）。 */
+    public static int bodyText() {
+        return c(dark, "#242424", "#DDDDDD");
+    }
+
+    /** 强调正文。 */
+    public static int textStrong() {
+        return c(dark, "#0A0A0A", "#FAFAFA");
+    }
+
+    /** 次要文字。 */
+    public static int textWeak() {
+        return c(dark, "#5C5C5C", "#AEAEAE");
+    }
+
+    /** 弱化文字（占位、时间、meta）。 */
+    public static int textTertiary() {
+        return c(dark, "#6E6E6E", "#8A8A8A");
+    }
+
+    /** 深分隔线/强描边。 */
+    public static int borderStrong() {
+        return c(dark, "#CCCCCC", "#454545");
+    }
+
+    /** 成功/完成。 */
+    public static int success() {
+        return c(dark, "#17813E", "#6BD586");
+    }
+
+    /** 危险浅底。 */
+    public static int dangerFill() {
+        return c(dark, "#FCECEB", "#461516");
+    }
+
+    /** 主按钮上的水波纹（深底浅浪 / 浅底深浪）。 */
+    public static int onAccentRipple() {
+        return dark ? 0x33000000 : 0x40FFFFFF;
+    }
+
+    // ---------- 兼容旧语义（0.22–0.23 调用点，值已映射到新 tokens） ----------
 
     /** 页面底色（滚动区、根布局）。 */
     public static int pageBg() {
-        return c(dark, "#F5F5F5", "#0F1216");
+        return canvas();
     }
 
-    /** 顶栏 / 底栏 / AI 气泡 / 未选中选项的底色。 */
+    /** 顶栏 / 底栏 / 未选中选项底。 */
     public static int surface() {
-        return c(dark, "#FFFFFF", "#1B2026");
+        return canvasWeak();
     }
 
-    /** 顶栏底栏（与 surface 同值，语义分开，将来要单独调不用改调用点）。 */
+    /** 顶栏底栏。 */
     public static int barBg() {
-        return c(dark, "#FFFFFF", "#1B2026");
+        return canvasWeak();
     }
 
-    /** 卡片底色（0.23.0）：比 pageBg 略亮，配 cardBorder 1dp 描边拉开层级。 */
+    /** 卡片底色（0.23.0）：浅灰底 + cardBorder hairline。 */
     public static int card() {
-        return c(dark, "#FFFFFF", "#171C22");
+        return c(dark, "#FAFAFA", "#1C1C1C");
     }
 
-    /** 卡片 1dp 描边（低对比，深色下避免纯靠明度差）。 */
+    /** 卡片 1px 描边。 */
     public static int cardBorder() {
-        return c(dark, "#E1E5EA", "#2A323C");
+        return border();
     }
 
-    /** 用户气泡（浅绿）。 */
+    /** 用户气泡。 */
     public static int userBubble() {
-        return c(dark, "#DCF8C6", "#24402C");
+        return c(dark, "#F2F2F2", "#2E2E2E");
     }
 
-    /** 正文。 */
+    /** 正文（旧名）。 */
     public static int textPrimary() {
-        return c(dark, "#222222", "#E6EAF0");
+        return text();
     }
 
-    /** 次要文字（标签、状态）。 */
+    /** 次要文字（旧名）。 */
     public static int textSecondary() {
-        return c(dark, "#666666", "#B2BAC4");
+        return textWeak();
     }
 
-    /** 弱化文字（时间、提示、占位）。 */
+    /** 弱化文字（旧名）。 */
     public static int textMuted() {
-        return c(dark, "#999999", "#8B939D");
+        return textTertiary();
     }
 
-    /** 模型/Agent/改动 行底色、表头底。 */
+    /** 模型/Agent/改动 行底色、表头底（旧名）。 */
     public static int rowBg() {
-        return c(dark, "#EEEEEE", "#242A31");
+        return surfaceStrong();
     }
 
-    /** 代码块 / 工具行 / 附件占位底色。 */
+    /** 代码块 / 工具行 / 附件占位底色（旧名）。 */
     public static int codeBg() {
-        return c(dark, "#F0F0F0", "#242A31");
+        return codeBand();
     }
 
-    /** 表格单元格描边。 */
+    /** 分隔线 / 描边。 */
     public static int border() {
-        return c(dark, "#CCCCCC", "#3B444E");
+        return c(dark, "#E6E6E6", "#2D2D2D");
     }
 
     /** 权限审批条底色。 */
     public static int permBg() {
-        return c(dark, "#FFF3E0", "#3A2E1D");
+        return c(dark, "#FFF6E5", "#2A2113");
     }
 
     /** 权限审批条文字。 */
     public static int permText() {
-        return c(dark, "#5D4037", "#E9CDAF");
+        return c(dark, "#7A4A00", "#E8C07A");
     }
 
     /** 提问条底色。 */
     public static int questionBg() {
-        return c(dark, "#E3F2FD", "#16293C");
+        return c(dark, "#EEF2FF", "#1B2238");
     }
 
     /** 提问标题。 */
     public static int questionText() {
-        return c(dark, "#0D47A1", "#9CC7FF");
+        return c(dark, "#1E3A8A", "#B9C8FF");
     }
 
     /** 错误 / 拒绝 / 失败。 */
     public static int error() {
-        return c(dark, "#C62828", "#FF7B72");
+        return c(dark, "#C62828", "#F17471");
     }
 
     /** 运行状态横幅底色。 */
     public static int okBg() {
-        return c(dark, "#E8F5E9", "#16301C");
+        return c(dark, "#E9F7EC", "#14361D");
     }
 
     /** 运行状态横幅文字。 */
     public static int okText() {
-        return c(dark, "#2E7D32", "#7FD88F");
+        return success();
     }
 
-    /** 已停止（中性灰棕）。 */
+    /** 已停止（中性）。 */
     public static int interrupted() {
-        return c(dark, "#8D6E63", "#C3A69B");
+        return c(dark, "#8A6D3B", "#D0B88F");
     }
 
-    /** 主按钮底色。 */
+    /** 主按钮底色（中性黑白）。 */
     public static int accent() {
-        return c(dark, "#1976D2", "#2F6FD0");
+        return c(dark, "#242424", "#DBDBDB");
     }
 
-    /** 主按钮上的文字（恒白）。 */
+    /** 主按钮上的文字（随 accent 反转）。 */
     public static int onAccent() {
-        return 0xFFFFFFFF;
+        return dark ? 0xFF161616 : 0xFFFFFFFF;
     }
 
     /** 正文链接。 */
     public static int link() {
-        return c(dark, "#1565C0", "#6CB0FF");
+        return c(dark, "#3A5BF6", "#A2BCFF");
     }
 
     /** 悬浮按钮半透明底。 */
@@ -264,7 +340,7 @@ public final class Palette {
         return c(dark, "#99000000", "#B3000000");
     }
 
-    /** 文本选中高亮。 */
+    /** 文本选中高亮 / 按压水波。 */
     public static int highlight() {
         return c(dark, "#33000000", "#33FFFFFF");
     }

@@ -14,8 +14,8 @@ LINK_JAR="$SDK/platforms/android-33/android.jar"
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-rm -rf build/out build/resc build/dex build/classes
-mkdir -p build/out build/resc build/dex build/classes
+rm -rf build/out build/resc build/dex build/classes build/gen
+mkdir -p build/out build/resc build/dex build/classes build/gen
 
 echo "==[1/6] resources =="
 "$AAPT2" compile --dir res -o build/resc/res.zip
@@ -26,11 +26,12 @@ echo "==[2/6] link manifest+resources =="
   --manifest AndroidManifest.xml \
   -R build/resc/res.zip \
   --auto-add-overlay \
+  --java build/gen \
   --min-sdk-version 26 \
   --target-sdk-version 35
 
 echo "==[3/6] compile java =="
-find src/java -name "*.java" > build/sources.txt
+find build/gen src/java -name "*.java" > build/sources.txt
 javac --release 17 -nowarn -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt 2> build/javac-warnings.log || {
   echo "javac failed"; cat build/javac-warnings.log; exit 1; }
 
