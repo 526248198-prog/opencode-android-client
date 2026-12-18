@@ -92,6 +92,11 @@
   - 左侧抽屉 `drawerOverlay`：全屏 `Palette.scrim()` 遮罩（点遮罩/返回键关闭）+ 宽 `min(320dp, 84% 屏宽)` 的右侧 18dp 圆角 `canvasWeak` 面板（elevation 12dp），`openDrawer/closeDrawer` 180/160ms 平移 + 遮罩淡入淡出，180ms 后隐藏 overlay；`onBackPressed` 优先关抽屉。面板内容：头部「OpenCode」+ `refreshBtn`（`ic_refresh` 44dp，刷新列表）+ `connStatus`（已连接绿 127.0.0.1:4097 / 未连接红提示看连接/诊断）；菜单行 `drawerRow`（22dp 着色图标 + 15sp 标签 + 圆角水波）：新建会话、搜索会话、—、设置（启动 `SettingsActivity`）、浏览器、连接/诊断（`diagToggle` 文案随状态追加「· 有崩溃日志 / · 桥运行中」，失败转红字）、—、主题（右侧 `themeValue` 当前档，点击 `Palette.cycle(this)` + recreate）；底部小字 `v版本 · 127.0.0.1:4097`。
   - 诊断/更新/崩溃日志/版本方法静态化供设置页复用：`showDiagDialog(Activity)`、`installUpdate(Activity)`、`showCrashLog(Activity)`、`copyToClipboard(Activity, String)`、`appVersionName(Context)`，`SERVE_CMD` 放宽为包级 static；实例 `showDiagDialog()` 仅转发。`MainActivity` 记 `themeGen`，`onResume` 发现 `Palette.gen()` 变了（在设置页切了主题）就 `recreate()`。
   - `setBusy` 仍通过 `refreshBtn`/`newBtn`（现均为 `ImageButton`）做 alpha 反馈。
+  - **0.24.4 简化连接入口（替代「连接/诊断」弹窗）**：
+    - 首页断线卡片：`loadSessions` 失败 → `showConnectPanel(err)`（`listFrame` 内 `connectPanel`：圆角 16dp `canvasWeak` 描边卡片，标题「连不上 OpenCode 服务器」+ `connectErr` 12sp `textWeak` 错误一行 + 46dp `Ui.pillButton("复制启动指令")` → `copyStartCommand(this)` + 12sp 提示「复制后去 Termux 粘贴回车。App 每 3 秒自动重试，连上后直接显示会话列表。」）；同时 `listView` 置 INVISIBLE、`emptyView` 隐藏、`statusView` 显示「未连接 · 每 3 秒自动重试，连上后自动进入」。加载成功 → `hideConnectPanel()` 收起卡片恢复列表。`connFailed` 记录未连接态，`updateEmptyState` 在断线时不出空态。
+    - 自动重试不再限 4 次：首页可见期间失败就每 3 秒重发 `loadSessions()`，直到成功（onPause 清回调，onResume 重拉）。
+    - 删除 `showDiagDialog()` / `refreshDiagLabel()` / `diagToggle`；新增静态 `copyStartCommand(Activity)`（复制 `SERVE_CMD`）。抽屉菜单改为：新建会话、搜索会话｜设置、浏览器、**安装更新**（点击直接 `installUpdate(this)`）｜主题｜条件区 `drawerCondBox`（`refreshDrawerStatus(failed)` 控制显隐）：桥在跑 →「停桥（读桥运行中）」、有崩溃日志 →「查看崩溃日志」；`connStatus` 未连接文案改「未连接 · 看首页「复制启动指令」」。`openDrawer` 先刷新条件行。
+    - 设置页「连接/诊断」行改为「复制启动指令」（副文案「服务器没跑时复制到 Termux 粘贴回车」，调 `copyStartCommand`）。
 
 ### 3.2 ChatActivity.java（聊天页）
 
@@ -244,7 +249,7 @@
 
 - 纯 Java 分组列表，无 XML：顶栏 52dp（`ic_back` 44dp 返回 + 16sp medium「设置」+ hairline），`ScrollView` 内三组圆角卡片（`canvasWeak` 12dp 圆角 + 1px `border` 描边，行 `minHeight 52dp`、左列主文案 15sp + 副文案 12sp `textWeak`、行间 hairline 左右缩进 16dp、`Ui.ripple` 水波）。
 - **外观**：主题三态单选（跟随系统 / 浅色 / 深色），选中行右侧 `ic_check` 着 `Palette.accent()`；点击 `Palette.setMode(this, mode)` 持久化到同一份 `opencode_theme` prefs 并 `recreate()`；`onResume` 发现 `themeGen != Palette.gen()`（如在别处改档）也 `recreate()`。返回首页时 `MainActivity` 同样按 `themeGen` 重建。
-- **服务**：连接/诊断（转发 `MainActivity.showDiagDialog(this)`，副文案反映桥运行中/有崩溃日志）、浏览器（启动 `BrowserActivity`，副文案显示桥是否在跑）、服务器地址 `127.0.0.1:4097`、浏览器读桥 `127.0.0.1:4098`（只读展示）。
+- **服务**：复制启动指令（0.24.4 取代原「连接/诊断」行，转发 `MainActivity.copyStartCommand(this)`，副文案「服务器没跑时复制到 Termux 粘贴回车」）、浏览器（启动 `BrowserActivity`，副文案显示桥是否在跑）、服务器地址 `127.0.0.1:4097`、浏览器读桥 `127.0.0.1:4098`（只读展示）。
 - **关于**：安装更新（`MainActivity.installUpdate(this)`）、查看崩溃日志（仅 `CrashLogger.latest(this) != null` 时显示，转发 `MainActivity.showCrashLog(this)`）、版本 `v<versionName>`。
 - 清单已注册 `SettingsActivity`（portrait、configChanges 同现有 Activity、`exported="false"`）。
 
@@ -385,7 +390,11 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
    ① 52dp 顶栏：44dp `ic_back` 返回首页 + 圆角描边地址胶囊（`ic_globe` + `urlBox` + `ic_chevron_right` 前往，键盘 `IME_ACTION_GO` 回车同效）+ `ic_refresh` 刷新 + `ic_more` 更多菜单（后退/前进/刷新/复制桥地址/关闭本页）；
    ② 桥状态行改 30dp 可点行：6dp 状态圆点（`updateBridgeDot()` 在跑绿/否则红）+ 12sp `textWeak` 单行状态，点开 `showBridgeInfo()` 查看地址/token 路径/请求头；
    ③ 底栏改 hairline + `canvasWeak` 底 4 个 44dp `Ui.ghostButton`（后退/前进/刷新/关页），去硬编码色和旧 emoji，全部走 `Palette` tokens + `Ui` 工厂。`versionCode 85`
-→ 86=0.24.3 修「浏览器页按关页后整个壳关闭回桌面」：根因 `BrowserActivity` 是 `singleTask`，常自成一个 task，原关页只 `finish()` 把自己 task 收掉系统即回桌面（首页 task 与桥进程都还活着）；现 `closePage()` = `finish()` + `backToHome()`（`REORDER_TO_FRONT` 拉回首页），底栏「关页」与 ⋯ 菜单「关闭本页」共用，桥仍常驻。`versionCode 86`。
+→ 86=0.24.3 修「浏览器页按关页后整个壳关闭回桌面」：根因 `BrowserActivity` 是 `singleTask`，常自成一个 task，原关页只 `finish()` 把自己 task 收掉系统即回桌面（首页 task 与桥进程都还活着）；现 `closePage()` = `finish()` + `backToHome()`（`REORDER_TO_FRONT` 拉回首页），底栏「关页」与 ⋯ 菜单「关闭本页」共用，桥仍常驻。`versionCode 86`
+→ 87=0.24.4 简化连接入口（用户在 Phase 4 回归中提出）：
+   ① 断线时首页列表区直接显示断线卡片（标题「连不上 OpenCode 服务器」+ 错误一行 + 46dp「复制启动指令」主按钮 + 提示每 3 秒自动重试）；首页可见期间无限自动重试，连上自动收卡片直接进会话列表；
+   ② 删除「连接/诊断」弹窗与抽屉入口、`diagToggle`/`refreshDiagLabel`；静态 `copyStartCommand()` 供卡片与设置页复用；
+   ③ 抽屉直接摆出「安装更新」行；停桥/查看崩溃日志改条件抽屉行（桥在跑/有日志才显示）；设置页「连接/诊断」改「复制启动指令」；浏览器桥详情文案改「首页抽屉里的停桥」。`versionCode 87`。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
@@ -417,7 +426,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 
 ## 8. UI 重设计后续待办（0.24.x，新会话从这里续）
 
-> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
+> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）、0.24.4 简化连接入口（断线卡片+抽屉「安装更新」+去诊断弹窗，用户提出）✅（ver 87）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中，待真机复验 0.24.4）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
 
 1. ~~**Phase 3b：统一 `BrowserActivity` 外观**~~ ✅（0.24.2，ver 85，见 §3.3）：
    - 52dp 顶栏（`ic_back` 返回首页 + 圆角地址胶囊 + 刷新 + 更多菜单）、30dp 可点桥状态行（圆点 + 12sp 状态，点开详情）、底栏 4 个 44dp `Ui.ghostButton`；常驻页/`themeGen`/读桥/`StayClient`/`onNewIntent` 逻辑零改动。

@@ -331,7 +331,7 @@ public class BrowserActivity extends Activity {
         String msg = status + "\n\n地址：http://127.0.0.1:4098"
                 + "\nToken：/sdcard/Download/opencode/bridge_token.txt 首行"
                 + "\n请求头：X-Bridge-Token: <token>"
-                + "\n关页不断桥；停桥用首页「连接/诊断 → 停桥」。";
+                + "\n关页不断桥；停桥用首页抽屉里的「停桥」。";
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
         b.setTitle("读桥状态");
         b.setMessage(msg);

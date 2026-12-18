@@ -13,7 +13,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 0.24.0：设置页（分组列表，承载主题三态 / 连接诊断 / 浏览器 / 更新 / 崩溃日志 / 版本信息）。
+ * 0.24.0：设置页（分组列表，承载主题三态 / 启动指令 / 浏览器 / 更新 / 崩溃日志 / 版本信息）。
  * 纯 Java 视图、无 XML、无第三方依赖；每个 Drawable 每次新建，不跨 View 共享。
  */
 public class SettingsActivity extends Activity {
@@ -113,7 +113,7 @@ public class SettingsActivity extends Activity {
         addGroupTitle("服务");
         LinearLayout card = newCard();
 
-        card.addView(actionRow("连接/诊断", diagSubtitle(), v -> MainActivity.showDiagDialog(this)));
+        card.addView(actionRow("复制启动指令", "服务器没跑时复制到 Termux 粘贴回车", v -> MainActivity.copyStartCommand(this)));
         card.addView(rowDivider());
         card.addView(actionRow("浏览器", browserSubtitle(),
                 v -> startActivity(new android.content.Intent(this, BrowserActivity.class))));
@@ -147,17 +147,6 @@ public class SettingsActivity extends Activity {
         card.addView(infoRow("版本", "v" + MainActivity.appVersionName(this)));
 
         addCard(card);
-    }
-
-    private String diagSubtitle() {
-        boolean hasCrash = false;
-        boolean bridge = false;
-        try { hasCrash = CrashLogger.latest(this) != null; } catch (Exception ignored) { }
-        try { bridge = BrowserActivity.liveOn(); } catch (Exception ignored) { }
-        StringBuilder sb = new StringBuilder("启动指令 · 安装更新");
-        if (bridge) sb.append(" · 桥运行中");
-        if (hasCrash) sb.append(" · 有崩溃日志");
-        return sb.toString();
     }
 
     private String browserSubtitle() {

@@ -200,8 +200,13 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private ImageButton refreshBtn;   // 0.24.0：抽屉头部的刷新图标按钮
     private ImageButton newBtn;       // 0.24.0：顶栏新建会话图标按钮
-    private TextView diagToggle;      // 0.24.0：抽屉里的连接/诊断行（文字随状态更新）
     private TextView connStatus;      // 0.24.0：抽屉头部连接状态
+    private LinearLayout connectPanel; // 0.24.4：断线卡片（直接复制启动指令）
+    private TextView connectErr;       // 0.24.4：断线卡片里的错误原因
+    private LinearLayout drawerCondBox; // 0.24.4：抽屉条件区（停桥/崩溃日志）
+    private LinearLayout drawerStopRow; // 0.24.4：桥运行中才显示
+    private LinearLayout drawerCrashRow; // 0.24.4：有崩溃日志才显示
+    private boolean connFailed = false; // 0.24.4：当前是否未连上服务器
     private TextView themeValue;      // 0.24.0：抽屉主题行右侧当前档位
     private EditText searchBox;
     private LinearLayout searchWrap;  // 0.24.0：可收起的圆角搜索条
@@ -452,6 +457,62 @@ public class MainActivity extends Activity {
         listFrame.addView(emptyView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // ---------- 0.24.4 断线卡片：连不上时直接给「复制启动指令」，连上自动消失 ----------
+        connectPanel = new LinearLayout(this);
+        connectPanel.setOrientation(LinearLayout.VERTICAL);
+        connectPanel.setGravity(Gravity.CENTER);
+        connectPanel.setPadding(dp(16), dp(16), dp(16), dp(16));
+        connectPanel.setBackgroundColor(Palette.canvas());
+        connectPanel.setVisibility(View.GONE);
+        listFrame.addView(connectPanel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout connCard = new LinearLayout(this);
+        connCard.setOrientation(LinearLayout.VERTICAL);
+        connCard.setBackground(Ui.roundStroke(Palette.canvasWeak(), Palette.border(), Ui.dpf(this, 16)));
+        connCard.setPadding(dp(18), dp(18), dp(18), dp(18));
+        FrameLayout.LayoutParams connCardLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        connCardLp.gravity = Gravity.CENTER;
+        connectPanel.addView(connCard, connCardLp);
+
+        TextView connTitle = new TextView(this);
+        connTitle.setText("连不上 OpenCode 服务器");
+        connTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        connTitle.setTextColor(Palette.text());
+        connTitle.setTypeface(Ui.medium());
+        connTitle.setGravity(Gravity.CENTER);
+        connCard.addView(connTitle);
+
+        connectErr = new TextView(this);
+        connectErr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        connectErr.setTextColor(Palette.textWeak());
+        connectErr.setGravity(Gravity.CENTER);
+        connectErr.setMaxLines(3);
+        connectErr.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams ceLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ceLp.topMargin = dp(6);
+        connCard.addView(connectErr, ceLp);
+
+        Button connCopyBtn = Ui.pillButton(this, "复制启动指令", Ui.BTN_PRIMARY);
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        ccLp.topMargin = dp(14);
+        connCard.addView(connCopyBtn, ccLp);
+        connCopyBtn.setOnClickListener(v -> copyStartCommand(this));
+
+        TextView connHint = new TextView(this);
+        connHint.setText("复制后去 Termux 粘贴回车。\nApp 每 3 秒自动重试，连上后直接显示会话列表。");
+        connHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        connHint.setTextColor(Palette.textTertiary());
+        connHint.setGravity(Gravity.CENTER);
+        connHint.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        chLp.topMargin = dp(10);
+        connCard.addView(connHint, chLp);
+
         adapter = new SessionAdapter(this);
         listView.setAdapter(adapter);
         listView.setOnItemClickListener((parent, view, position, id) -> {
@@ -567,12 +628,11 @@ public class MainActivity extends Activity {
             closeDrawer();
             startActivity(new android.content.Intent(this, BrowserActivity.class));
         }));
-        diagToggle = plainLabel("连接/诊断");
-        LinearLayout diagRow = drawerRow(diagToggle, R.drawable.ic_bug, v -> {
+        TextView lUpdate = plainLabel("安装更新");
+        drawerMenu.addView(drawerRow(lUpdate, R.drawable.ic_arrow_down, v -> {
             closeDrawer();
-            showDiagDialog();
-        });
-        drawerMenu.addView(diagRow);
+            installUpdate(this);
+        }));
 
         drawerMenu.addView(drawerDivider());
 
@@ -588,6 +648,26 @@ public class MainActivity extends Activity {
         themeValue.setTextColor(Palette.textTertiary());
         themeRow.addView(themeValue);
         drawerMenu.addView(themeRow);
+
+        // 0.24.4：条件行（桥运行中才显示「停桥」、有崩溃日志才显示「查看崩溃日志」）
+        drawerCondBox = new LinearLayout(this);
+        drawerCondBox.setOrientation(LinearLayout.VERTICAL);
+        drawerCondBox.setVisibility(View.GONE);
+        drawerMenu.addView(drawerCondBox);
+        drawerCondBox.addView(drawerDivider());
+        TextView lStop = plainLabel("停桥（读桥运行中）");
+        drawerStopRow = drawerRow(lStop, R.drawable.ic_stop, v -> {
+            BrowserActivity.stopLive();
+            refreshDrawerStatus(connFailed);
+            Toast.makeText(this, "桥已停", Toast.LENGTH_SHORT).show();
+        });
+        drawerCondBox.addView(drawerStopRow);
+        TextView lCrashRow = plainLabel("查看崩溃日志");
+        drawerCrashRow = drawerRow(lCrashRow, R.drawable.ic_bug, v -> {
+            closeDrawer();
+            showCrashLog(this);
+        });
+        drawerCondBox.addView(drawerCrashRow);
 
         View dLine2 = new View(this);
         dLine2.setBackgroundColor(Palette.border());
@@ -631,6 +711,7 @@ public class MainActivity extends Activity {
     /** 0.24.0：抽屉打开（遮罩淡入 + 面板滑入）。 */
     private void openDrawer() {
         if (drawerOverlay == null || drawerOpen) return;
+        refreshDrawerStatus(connFailed); // 0.24.4：每次开抽屉按最新状态显隐停桥/崩溃日志行
         drawerOpen = true;
         drawerOverlay.setVisibility(View.VISIBLE);
         int w = drawerPanel.getWidth() > 0 ? drawerPanel.getWidth() : Math.min(dp(320),
@@ -740,6 +821,10 @@ public class MainActivity extends Activity {
     /** 0.24.0：空列表/无匹配占位（首次加载完成前不显示）。 */
     private void updateEmptyState() {
         if (emptyView == null) return;
+        if (connFailed) {
+            emptyView.setVisibility(View.GONE);
+            return;
+        }
         if (!hasLoadedOnce) {
             emptyView.setVisibility(View.GONE);
             return;
@@ -766,7 +851,7 @@ public class MainActivity extends Activity {
             return;
         }
         listVisible = true;
-        refreshDiagLabel(false);
+        refreshDrawerStatus(connFailed);
         loadSessions(); // 回来即重拉，刚完成的绿勾第一时间可见
         WatchService.ensureStarted(this); // 0.22.6：还有在等项但兜底服务没在跑（进程被杀过）就补起
         startDoneWatch();
@@ -844,125 +929,53 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 0.24.0：抽屉里「连接/诊断」行与连接状态提示（有崩溃日志 / 桥在跑 / 连接失败）。 */
-    private void refreshDiagLabel(boolean failed) {
+    /** 0.24.4：抽屉连接状态 + 条件行（桥运行中显示停桥 / 有崩溃日志显示查看）。 */
+    private void refreshDrawerStatus(boolean failed) {
         boolean hasCrash = false;
         boolean bridge = false;
         try { hasCrash = CrashLogger.latest(this) != null; } catch (Exception ignored) { }
         try { bridge = BrowserActivity.liveOn(); } catch (Exception ignored) { }
-        if (diagToggle != null) {
-            String t = "连接/诊断";
-            if (hasCrash) t += " · 有崩溃日志";
-            if (bridge) t += " · 桥运行中";
-            diagToggle.setText(t);
-            diagToggle.setTextColor(failed ? Palette.error() : Palette.text());
-        }
         if (connStatus != null) {
             if (failed) {
-                connStatus.setText("未连接 · 点「连接/诊断」看启动指令");
+                connStatus.setText("未连接 · 看首页「复制启动指令」");
                 connStatus.setTextColor(Palette.error());
             } else {
                 connStatus.setText("已连接 · 127.0.0.1:4097");
                 connStatus.setTextColor(Palette.success());
             }
         }
+        if (drawerStopRow != null) drawerStopRow.setVisibility(bridge ? View.VISIBLE : View.GONE);
+        if (drawerCrashRow != null) drawerCrashRow.setVisibility(hasCrash ? View.VISIBLE : View.GONE);
+        if (drawerCondBox != null) drawerCondBox.setVisibility((bridge || hasCrash) ? View.VISIBLE : View.GONE);
     }
 
-    /**
-     * 0.24.0：连接/诊断对话框（MainActivity 抽屉与设置页共用；静态实现，无需持有列表页实例）。
-     * 里面：启动指令（可选中复制）、复制启动指令、安装更新、停桥（桥活着才显示）、崩溃日志（有才显示）。
-     */
-    private void showDiagDialog() {
-        showDiagDialog(this);
+    /** 0.24.4：断线卡片显示（遮住列表，直接给复制启动指令）。 */
+    private void showConnectPanel(String err) {
+        connFailed = true;
+        if (connectErr != null) connectErr.setText(err == null ? "" : err);
+        if (listView != null) listView.setVisibility(View.INVISIBLE);
+        if (emptyView != null) emptyView.setVisibility(View.GONE);
+        if (connectPanel != null) connectPanel.setVisibility(View.VISIBLE);
     }
 
-    static void showDiagDialog(final Activity a) {
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(Ui.dp(a, 16), Ui.dp(a, 8), Ui.dp(a, 16), Ui.dp(a, 4));
+    /** 0.24.4：连上后自动收起断线卡片，直接回到会话列表。 */
+    private void hideConnectPanel() {
+        connFailed = false;
+        if (connectPanel != null) connectPanel.setVisibility(View.GONE);
+        if (listView != null) listView.setVisibility(View.VISIBLE);
+        if (statusView != null) statusView.setTextColor(Palette.textTertiary());
+    }
 
-        TextView hint = new TextView(a);
-        hint.setText("服务器没跑？复制下面指令到 Termux 粘贴回车：");
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        hint.setTextColor(Palette.textWeak());
-        box.addView(hint);
-
-        TextView cmdView = new TextView(a);
-        cmdView.setText(SERVE_CMD);
-        cmdView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        cmdView.setTextColor(Palette.bodyText());
-        cmdView.setLineSpacing(Ui.dp(a, 2), 1.0f);
-        cmdView.setTextIsSelectable(true);
-        cmdView.setBackground(Ui.roundStroke(Palette.codeBand(), Palette.border(), Ui.dpf(a, 10)));
-        cmdView.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cLp.topMargin = Ui.dp(a, 8);
-        box.addView(cmdView, cLp);
-
-        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(a)
-                .setTitle("连接/诊断")
-                .setView(box)
-                .setPositiveButton("关闭", null)
-                .create();
-
-        Button copyBtn = Ui.pillButton(a, "复制启动指令", Ui.BTN_PRIMARY);
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 46));
-        b1.topMargin = Ui.dp(a, 12);
-        box.addView(copyBtn, b1);
-        copyBtn.setOnClickListener(v -> {
-            try {
-                android.content.ClipboardManager cm =
-                        (android.content.ClipboardManager) a.getSystemService(a.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("opencode", SERVE_CMD));
-                Toast.makeText(a, "已复制，去 Termux 粘贴回车就行", Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(a, "复制失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        Button updateBtn = Ui.pillButton(a, "安装更新", Ui.BTN_NEUTRAL);
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 46));
-        b2.topMargin = Ui.dp(a, 6);
-        box.addView(updateBtn, b2);
-        updateBtn.setOnClickListener(v -> {
-            dlg.dismiss();
-            installUpdate(a);
-        });
-
-        boolean bridge = false;
-        try { bridge = BrowserActivity.liveOn(); } catch (Exception ignored) { }
-        if (bridge) {
-            Button stopBtn = Ui.pillButton(a, "停桥（浏览器读桥运行中）", Ui.BTN_NEUTRAL);
-            LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 46));
-            b3.topMargin = Ui.dp(a, 6);
-            box.addView(stopBtn, b3);
-            stopBtn.setOnClickListener(v -> {
-                BrowserActivity.stopLive();
-                if (a instanceof MainActivity) ((MainActivity) a).refreshDiagLabel(false);
-                Toast.makeText(a, "桥已停", Toast.LENGTH_SHORT).show();
-                dlg.dismiss();
-            });
+    /** 0.24.4：复制启动指令（首页断线卡片与设置页共用；旧「连接/诊断」弹窗已去掉）。 */
+    static void copyStartCommand(Activity a) {
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) a.getSystemService(a.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("opencode", SERVE_CMD));
+            Toast.makeText(a, "已复制，去 Termux 粘贴回车就行", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(a, "复制失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
-
-        boolean hasCrash = false;
-        try { hasCrash = CrashLogger.latest(a) != null; } catch (Exception ignored) { }
-        if (hasCrash) {
-            Button crashBtn = Ui.pillButton(a, "查看崩溃日志", Ui.BTN_DANGER);
-            LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 46));
-            b4.topMargin = Ui.dp(a, 6);
-            box.addView(crashBtn, b4);
-            crashBtn.setOnClickListener(v -> {
-                dlg.dismiss();
-                showCrashLog(a);
-            });
-        }
-
-        dlg.show();
     }
 
     private void onSearchChanged(String q) {
@@ -1148,7 +1161,7 @@ public class MainActivity extends Activity {
 
     private void loadSessions() {
         setBusy(true);
-        statusView.setText("正在加载会话…");
+        if (!connFailed) statusView.setText("正在加载会话…");
         new Thread(() -> {
             try {
                 URL url = new URL(BASE_URL + "/api/session");
@@ -1209,31 +1222,31 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     sessionsRetry = 0;
                     hasLoadedOnce = true;
+                    hideConnectPanel(); // 0.24.4：连上即收起断线卡片，直接显示会话列表
                     allRows.clear();
                     allRows.addAll(rows);
                     applyFilter();
                     updateListStatus();
-                    refreshDiagLabel(false);
+                    refreshDrawerStatus(false);
                     setBusy(false);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     setBusy(false);
-                    refreshDiagLabel(true);
-                    // 0.22.10：服务器可能只是被系统暂时冻住，别让用户手动刷新/重启。
-                    if (listVisible && sessionsRetry < 4) {
+                    // 0.24.4：连不上时首页直接显示「复制启动指令」卡片；可见期间每 3 秒自动重试，
+                    // 连上后卡片自动消失、直接进会话列表（不再限制 4 次、不再需要点连接/诊断）。
+                    showConnectPanel("127.0.0.1:4097 · " + e.getMessage());
+                    refreshDrawerStatus(true);
+                    statusView.setTextColor(Palette.textTertiary());
+                    statusView.setText("未连接 · 每 3 秒自动重试，连上后自动进入");
+                    if (listVisible) {
                         sessionsRetry++;
-                        statusView.setText("加载失败：" + e.getMessage()
-                                + "，3 秒后自动重试（" + sessionsRetry + "/4）…");
                         if (sessionsRetryTask != null) doneHandler.removeCallbacks(sessionsRetryTask);
                         sessionsRetryTask = () -> {
                             sessionsRetryTask = null;
                             if (listVisible) loadSessions();
                         };
                         doneHandler.postDelayed(sessionsRetryTask, 3000);
-                    } else {
-                        statusView.setText("加载失败：" + e.getMessage()
-                                + "，请确认服务器开着；点「连接/诊断」复制指令去 Termux 跑");
                     }
                 });
             }
