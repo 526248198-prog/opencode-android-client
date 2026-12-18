@@ -1495,6 +1495,9 @@ public class MainActivity extends Activity {
 
             moreBtn = Ui.iconButton(ctx, R.drawable.ic_more, Palette.textTertiary(),
                     "会话操作", 44, 20);
+            // 0.24.1：ListView 行内可点击子控件必须非 focusable，否则 onTouchUp 的
+            // child.hasExplicitFocusable() 为 true，整行 item click 被吞、点不进会话
+            moreBtn.setFocusable(false);
             main.addView(moreBtn, new LinearLayout.LayoutParams(dpC(ctx, 44), dpC(ctx, 44)));
 
             View line = new View(ctx);
