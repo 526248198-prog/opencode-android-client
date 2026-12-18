@@ -135,7 +135,14 @@ public class ChatActivity extends Activity {
     private boolean suppressModelEvents = false;
     private String lastVariantModelKey = null;
     // 本轮改动入口（功能1）：GET /api/session/:id/diff，默认 newest user turn
-    private Button diffBtn;
+    // 0.23.0：改成轻量文本条（原 44dp 按钮太抢眼）
+    private TextView diffBtn;
+    // 0.23.0：模型/Agent/思考三行合并——默认只显示一行紧凑摘要（chip），
+    // 点一下展开/收起原有三个下拉（paramBox 里的 Spinner 实例不变，逻辑零改动）。
+    private TextView paramChip;
+    private TextView paramArrow;
+    private LinearLayout paramBox;
+    private boolean paramExpanded = false;
     // permission approval banner
     private LinearLayout permBox;
     private TextView permText;
@@ -312,13 +319,46 @@ public class ChatActivity extends Activity {
         retryBtn.setOnClickListener(v -> retryLast());
         root.addView(top);
 
+        // 0.23.0：模型/Agent/思考三行合并成一行可点的参数摘要条。
+        // 平时只显示「模型 · Agent · 思考:档位」，点一下才展开三个原下拉（实例不变，逻辑不动）。
+        LinearLayout paramHeader = new LinearLayout(this);
+        paramHeader.setOrientation(LinearLayout.HORIZONTAL);
+        paramHeader.setGravity(Gravity.CENTER_VERTICAL);
+        paramHeader.setPadding(dp(10), dp(6), dp(10), dp(6));
+        paramHeader.setMinimumHeight(dp(40));
+        paramHeader.setBackgroundColor(Palette.rowBg());
+        root.addView(paramHeader);
+
+        paramChip = new TextView(this);
+        paramChip.setText("参数加载中…");
+        paramChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        paramChip.setTextColor(Palette.textSecondary());
+        paramChip.setSingleLine(true);
+        paramChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        paramHeader.addView(paramChip, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        paramArrow = new TextView(this);
+        paramArrow.setText("▾");
+        paramArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        paramArrow.setTextColor(Palette.textMuted());
+        paramArrow.setPadding(dp(8), 0, 0, 0);
+        paramHeader.addView(paramArrow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        paramHeader.setOnClickListener(v -> setParamExpanded(!paramExpanded));
+
+        paramBox = new LinearLayout(this);
+        paramBox.setOrientation(LinearLayout.VERTICAL);
+        paramBox.setVisibility(LinearLayout.GONE);
+        root.addView(paramBox);
+
         // model picker row (compact)
         LinearLayout modelRow = new LinearLayout(this);
         modelRow.setOrientation(LinearLayout.HORIZONTAL);
         modelRow.setGravity(Gravity.CENTER_VERTICAL);
         modelRow.setPadding(dp(8), dp(4), dp(8), dp(4));
         modelRow.setBackgroundColor(Palette.rowBg());
-        root.addView(modelRow);
+        paramBox.addView(modelRow);
 
         TextView modelLabel = new TextView(this);
         modelLabel.setText("模型:");
@@ -355,7 +395,7 @@ public class ChatActivity extends Activity {
         agentRow.setGravity(Gravity.CENTER_VERTICAL);
         agentRow.setPadding(dp(8), dp(4), dp(8), dp(4));
         agentRow.setBackgroundColor(Palette.rowBg());
-        root.addView(agentRow);
+        paramBox.addView(agentRow);
 
         TextView agentLabel = new TextView(this);
         agentLabel.setText("Agent:");
@@ -387,23 +427,29 @@ public class ChatActivity extends Activity {
         LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         vLp.leftMargin = dp(4);
         agentRow.addView(variantSpinner, vLp);
+        // 0.23.0：Agent 换选时同步参数摘要条（static 具名类，D8 坑见 DEVELOPER.md）
+        agentSpinner.setOnItemSelectedListener(new AgentSelectListener(this));
 
-        // 本轮改动行（功能1）：一行一个大按钮，点之拉取 session.diff 并弹窗看 patch
+        // 本轮改动行（功能1）：一行轻量文本条（0.23.0：由 44dp 按钮改成弱化文字条，
+        // 无改动时低对比，有改动才加粗一点），点之拉取 session.diff 并弹窗看 patch
         LinearLayout diffRow = new LinearLayout(this);
         diffRow.setOrientation(LinearLayout.HORIZONTAL);
         diffRow.setGravity(Gravity.CENTER_VERTICAL);
-        diffRow.setPadding(dp(8), dp(4), dp(8), dp(4));
+        diffRow.setPadding(dp(10), 6, dp(10), 6);
         diffRow.setBackgroundColor(Palette.rowBg());
         root.addView(diffRow);
 
-        diffBtn = new Button(this);
-        diffBtn.setText("📝 改动（本轮）");
-        diffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        diffBtn.setMinHeight(dp(44));
-        diffBtn.setMinimumWidth(dp(56));
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
-        diffRow.addView(diffBtn, dLp);
+        diffBtn = new TextView(this);
+        diffBtn.setText("📝 本轮无改动");
+        diffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        diffBtn.setTextColor(Palette.textMuted());
+        diffBtn.setSingleLine(true);
+        diffBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        diffBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        diffBtn.setMinHeight(dp(32));
+        diffBtn.setGravity(Gravity.CENTER_VERTICAL);
+        diffRow.addView(diffBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         diffBtn.setOnClickListener(v -> fetchSessionDiff(true));
 
         // permission banner (hidden unless AI asks for approval)
@@ -1459,11 +1505,14 @@ public class ChatActivity extends Activity {
                 runOnUiThread(() -> {
                     if (diffBtn != null) {
                         if (n == 0) {
-                            diffBtn.setText("📝 改动（本轮无文件改动）");
+                            diffBtn.setText("📝 本轮无改动");
+                            diffBtn.setTextColor(Palette.textMuted());
                         } else if (hasPatch) {
-                            diffBtn.setText("📝 改动（" + n + "个文件 +" + a + "/-" + dl + "，点看）");
+                            diffBtn.setText("📝 本轮改动：" + n + " 个文件 +" + a + "/-" + dl + " · 点看");
+                            diffBtn.setTextColor(Palette.textSecondary());
                         } else {
-                            diffBtn.setText("📝 改动（" + n + "个文件，点看）");
+                            diffBtn.setText("📝 本轮改动：" + n + " 个文件 · 点看");
+                            diffBtn.setTextColor(Palette.textSecondary());
                         }
                     }
                     if (showDialog) showDiffList(files);
@@ -2772,6 +2821,60 @@ public class ChatActivity extends Activity {
         variantAdapter.notifyDataSetChanged();
         variantSpinner.setSelection(select);
         variantSpinner.setEnabled(has);
+        updateParamChip(); // 0.23.0：档位变了同步摘要条
+    }
+
+    /** 0.23.0：刷新参数摘要条（当前模型 · Agent · 思考档位），折叠态一眼看清现状。 */
+    private void updateParamChip() {
+        if (paramChip == null) return;
+        String model = "模型未加载";
+        int mp = modelSpinner != null ? modelSpinner.getSelectedItemPosition() : -1;
+        if (mp >= 0 && mp < modelNames.size()) {
+            String n = modelNames.get(mp);
+            if (n != null && !n.isEmpty()) model = stripModelBadge(n);
+        }
+        String agent = "";
+        int ap = agentSpinner != null ? agentSpinner.getSelectedItemPosition() : -1;
+        if (ap >= 0 && ap < agentNames.size()) agent = agentNames.get(ap);
+        String variant = "";
+        int vp = variantSpinner != null ? variantSpinner.getSelectedItemPosition() : -1;
+        if (vp >= 0 && vp < variantNames.size()) variant = variantNames.get(vp);
+        StringBuilder sb = new StringBuilder(model);
+        if (agent != null && !agent.isEmpty()) sb.append(" · ").append(agent);
+        if (variant != null && !variant.isEmpty()) sb.append(" · 思考:").append(variant);
+        paramChip.setText(sb.toString());
+    }
+
+    private static String stripModelBadge(String label) {
+        if (label == null) return "";
+        String s = label.trim();
+        if (s.startsWith("🆓 ") || s.startsWith("💳 ")) return s.substring(s.indexOf(' ') + 1);
+        return s;
+    }
+
+    /** 0.23.0：展开/收起模型·Agent·思考三行下拉面板。 */
+    private void setParamExpanded(boolean expanded) {
+        paramExpanded = expanded;
+        if (paramBox != null) {
+            paramBox.setVisibility(expanded ? LinearLayout.VISIBLE : LinearLayout.GONE);
+        }
+        if (paramArrow != null) paramArrow.setText(expanded ? "▴" : "▾");
+        updateParamChip();
+    }
+
+    /** 0.23.0：Agent 下拉选中变化时刷新摘要条。static 具名类（D8 坑见 DEVELOPER.md）。 */
+    private static class AgentSelectListener
+            implements android.widget.AdapterView.OnItemSelectedListener {
+        private final ChatActivity act;
+        AgentSelectListener(ChatActivity a) {
+            act = a;
+        }
+        @Override public void onItemSelected(android.widget.AdapterView<?> parent,
+                                               android.view.View view, int position, long id) {
+            act.updateParamChip();
+        }
+        @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {
+        }
     }
 
     /**
@@ -2834,6 +2937,7 @@ public class ChatActivity extends Activity {
         }
         agentAdapter.notifyDataSetChanged();
         agentSpinner.setSelection(a);
+        updateParamChip(); // 0.23.0：真实模型/Agent/档位都选中后再刷一次摘要条
     }
 
     /** 0.22.10：重新应用会话真实状态前，先拿掉上一轮失败时加的占位项。 */

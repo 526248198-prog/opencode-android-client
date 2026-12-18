@@ -159,6 +159,16 @@ public final class Palette {
         return c(dark, "#FFFFFF", "#1B2026");
     }
 
+    /** 卡片底色（0.23.0）：比 pageBg 略亮，配 cardBorder 1dp 描边拉开层级。 */
+    public static int card() {
+        return c(dark, "#FFFFFF", "#171C22");
+    }
+
+    /** 卡片 1dp 描边（低对比，深色下避免纯靠明度差）。 */
+    public static int cardBorder() {
+        return c(dark, "#E1E5EA", "#2A323C");
+    }
+
     /** 用户气泡（浅绿）。 */
     public static int userBubble() {
         return c(dark, "#DCF8C6", "#24402C");

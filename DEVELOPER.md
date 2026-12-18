@@ -71,6 +71,13 @@
 - D8 坑：`build-tools/34.0.4` 的 D8（8.2.2-dev）遇到**匿名内部类**（`MainActivity$1`）和**非静态内部类**（如 `ChatActivity$ModelSelectListener`，带 `this$0` 合成字段）都会直接内部崩溃 `NullPointerException: Cannot invoke "String.length()"`。本项目一律用 lambda / **static 具名**写法：禁匿名内部类，内部类必须 `static`（`BrowserActivity$StayClient`、`BridgeServer$Listener` 即此例）。
 - 崩溃日志（0.21.0，`CrashLogger.java`）：Termux 侧看不到本 App 的 logcat（无 root/adb），闪退无从定位。`CrashLogger.install(ctx)` 幂等装 `Thread.setDefaultUncaughtExceptionHandler`（三个 Activity 的 `onCreate` 都调，且在任何 UI 之前），崩溃时把 时间/线程/机型/Android 版本/应用版本 + 完整堆栈写到 `/sdcard/Download/opencode/crash-<ms>.txt`（Termux 可读，失败退回 App 私有目录），再交回系统原处理器。列表页底部第二行 `🐞 查看崩溃日志` 按钮**仅在检测到 crash 文件时出现**（`onResume` 刷新），点开弹窗看内容（可选中/`复制全文`）。
 - 全部网络请求走后台线程 + `runOnUiThread` 回主线程；零第三方依赖，只用 `HttpURLConnection` + `org.json`。
+- UI 改版（0.23.0，只动布局/视图，接口与逻辑零改动）：
+  - 会话卡片：不再拼 `"\n"` 字符串走 `simple_list_item_1`；改 `SessionRow`（id/title/meta/searchText/state）+ `SessionAdapter`（static）+ `RowView`（static，`Palette.card()` 圆角底 + `cardBorder()` 1dp 描边，左侧 3dp 竖条：绿=刚完成、蓝=在等、灰=普通）。标题 16sp 主色单行省略，次级行 12sp 灰色（状态 · 时间 · 模型 · tokens/费用），状态 emoji 从标题前缀挪到次级行开头。
+  - 搜索：列表上方 `EditText` + `SearchWatcher`（static）→ `onSearchChanged()` → `applyFilter()` 本地过滤（标题+次级行包含匹配，不区分大小写，不额外发请求）；`allRows` 全量、`shownRows` 过滤后（适配器持 `shownRows`）。状态行显示「共 N 个」或「筛选出 X / N 个」。
+  - 顶部：标题右侧 `⟳`（刷新，44dp）+ 主题按钮；`＋ 新建会话` 改为整行 52dp 主色按钮（`Palette.accent()` + `onAccent`）。
+  - 底部收拢：常驻一行 `🌐 浏览器` + `⚙ 连接/诊断 ▾` + 版本号小字；`SERVE_CMD` 小字、`复制指令`、`安装更新`、`停桥`、`🐞 查看崩溃日志` 收进 `diagBox`（默认 GONE，`setDiagExpanded()` 切换）。**加载失败时自动展开**（`loadSessions` catch 里调 `setDiagExpanded(true)`），救急路径仍一步到位；有崩溃日志/桥在跑时在 `diagToggle` 文本上外露提示 `🐞` / `桥运行中`（`onResume` 刷新）。
+  - ListView：透明分隔 + 8dp 间距、`setDrawSelectorOnTop(true)` + `Palette.highlight()` 选中态。
+  - 列表项点击：`r.state == STATE_DONE` 时置回 `NONE`（等结果态不动）。
 
 ### 3.2 ChatActivity.java（聊天页）
 
@@ -78,6 +85,9 @@
 - 标题行费用：`GET /api/session/:id` 取 `data.cost`/`data.tokens(input+output)`，余同前。V2 `Session.Info` 仍带 `cost/tokens`（实测确认）。
 - 标题行待办：**已隐藏**。V2 无 todo 端点（`GET /api/session/:id/todo` 实测 404，openapi 117 接口里无 todo），`refreshTodos()` 现直接清空后缀；待办标题、SSE `todo.updated` 一并删除。
 - 本轮改动查看（0.14.0）：Agent/模型行下方常驻“📝 改动”按钮；0.15.2 起主力改为从聊天记录认 newest user turn 之后的 `edit/write/apply_patch`（completed/error）工具（`session.diff` 在本机 2.0.12 上所有会话回空、无快照，靠它永远显示无改动；`diff` 只当 patch 明细增强，有 patch 才进详情）；进页与 `onServerIdle` 各查一次刷新按钮数字，点看文件列表（无 patch 时只列文件并明示），有 patch 才看前 8000 字、长按复制全文。
+- 参数栏收敛 + 改动条弱化（0.23.0，只动视图，下拉/发送逻辑零改动）：
+  - 模型行 + Agent/思考行包进 `paramBox`（默认 GONE）；上方一行 `paramHeader` 可点摘要条：`paramChip`（13sp，单行省略，文本「模型 · Agent · 思考:档位」，模型名去掉 🆓/💳 前缀）+ `paramArrow` `▾/▴`；`setParamExpanded()` 切换。三个 Spinner 仍是原有实例、原监听器，只是容器默认折叠（GONE 下 `setSelection` 照常生效，展开时布局后回调被 `lastVariantModelKey` 护栏挡住）。`updateParamChip()` 在 `applySessionMeta` 末尾、`rebuildVariants` 末尾调用；Agent 选中变化由新增 static `AgentSelectListener` 触发刷新。
+  - 本轮改动 `diffBtn` 由 `Button` 改为轻量 `TextView`（12sp）：无改动 `📝 本轮无改动` + `Palette.textMuted()`，有改动 `📝 本轮改动：N 个文件 +A/-D · 点看` + `Palette.textSecondary()`；点击仍走 `fetchSessionDiff(true)`。
 - 发送：`POST /api/session/:id/prompt {"text","files?[{uri,name}]"}`（V2 `text` 必填，纯附件发占位文案 `（附件说明见文件）`；附件形态为 `FileAttachment{uri,name}`，**无 mime 字段**，服务端自行识别 `text/plain` 并内联 base64——V1 的 `text/markdown` 拒收坑在 V2 不存在；`file://` 外部目录审批也不再触发，实测直发即读）。V2 prompt 无 per-message `model/agent` 字段：发送前按下拉真实选中值先调 `POST /api/session/:id/model {"model":{"providerID","id","variant?"}}`（0.20.0：`Model.Ref` 要 `id` 不是 `modelID`，错键 400；`id` 取 `/api/model` 的 `id` 字段，免费模型里与 `modelID` 同值；`variant`=思考档位，未选则不带该键，见下「思考深度」） / `POST .../agent {"agent": id}`（注意 agent 发 **id** 如 `build`，V1 发的是 name），再发 prompt；下拉为「未设置」（会话没存 model/agent）时跳过对应切换、用服务端默认。新建会话 App 自动切第一个 opencode 免费模型（0.20.0 起动态选，旧写死 `opencode/fledge-alpha-free`，因该模型已从 server 免费列表消失会静默失败；服务端默认是 openrouter 免费，不切则与“只用 opencode 免费”不一致）。回包 `200 {data:{inbox}}`（V1 为 204）。用户气泡先行展示，AI 回复全靠 SSE。
 - `停止`：`POST /api/session/:id/interrupt`（回 `{interrupted:bool}`，闲时调返回 false，无害）。
 - 标题行费用/待办写法（V1 存档，端点已变，见上）：旧 `GET /session/:id` 直取、`GET /session/:id/todo`、`updateTitle()` 单写者规则不变。
@@ -186,7 +196,8 @@
 - **三态**：`MODE_SYSTEM / MODE_LIGHT / MODE_DARK` 存 `SharedPreferences(opencode_theme).mode`。`Palette.init(ctx)` 解析（跟随系统时读 `Configuration.uiMode` 的 `UI_MODE_NIGHT_MASK`）；`Palette.cycle(ctx)` 循环换档并落盘，同时 `gen++`。
 - **主题应用**：`Palette.apply(activity)` 在 `super.onCreate` 之后、建任何视图之前调用——`setTheme(Theme_Material_NoActionBar / Theme_Material_Light_NoActionBar)`，这样 `AlertDialog` / `Spinner` 弹层 / `EditText` / `Button` 的默认配色一起变（只改背景会得到「黑底浅控件」的拼接感）；同时设 `windowBackground`、状态栏/导航栏颜色与图标明暗（API 30+ 用 `WindowInsetsController.setSystemBarsAppearance`，以下用 `SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|LIGHT_NAVIGATION_BAR`）。
 - **切换入口**：列表页标题行右侧按钮，文案即当前档（`🌓 跟随系统` / `☀️ 浅色` / `🌙 深色`），点一下换档再 `recreate()`——已建视图里的 Span 颜色改不动，重建最省事。对话框/下拉层因此也一起换。
-- **列表项**：`simple_list_item_1` 的正文色来自主题，深色底上必须显式给色，故新增 `RowAdapter`（**static**，D8 坑见 3.1）在 `getView` 里设 `Palette.textPrimary()`。
+- **列表项**：`simple_list_item_1` 的正文色来自主题，深色底上必须显式给色，故 0.22.0 新增 `RowAdapter`（**static**，D8 坑见 3.1）在 `getView` 里设 `Palette.textPrimary()`；0.23.0 列表改卡片后由 `SessionAdapter`/`RowView` 取代（同样 static、显式取色）。
+- **卡片层级（0.23.0）**：新增 `Palette.card()`（浅 `#FFFFFF` / 深 `#171C22`）与 `Palette.cardBorder()`（浅 `#E1E5EA` / 深 `#2A323C`），用于会话卡片与底部「连接/诊断」面板，和 `pageBg`（`#F5F5F5` / `#0F1216`）拉开三层明度差 + 1dp 低对比描边。
 - **常驻页跟随**：`BrowserActivity` 记 `themeGen = Palette.gen()`，`onResume` 发现代号变了就 `recreate()`（singleTask 常驻页不重建会「黑底浅控件」；WebView 重建但 cookie 在磁盘，登录态不掉）。`ChatActivity` 不处理：切档入口在列表页，聊天页返回即销毁。
 - **网页深色（尽力而为）**：API 33+ `setAlgorithmicDarkeningAllowed(isDark)`，29–32 `setForceDark(FORCE_DARK_ON/OFF)`，26–28 无 API；站点自带深色时以站点为准，算法暗化的效果不保证。
 - **配色值（浅 → 深）**：`pageBg #F5F5F5→#0F1216`、`surface #FFFFFF→#1B2026`、`textPrimary #222222→#E6EAF0`、`textSecondary #666666→#B2BAC4`、`textMuted #999999→#8B939D`、`rowBg/codeBg #EEEEEE/#F0F0F0→#242A31`、`border #CCCCCC→#3B444E`、`userBubble #DCF8C6→#24402C`、`permBg #FFF3E0→#3A2E1D`、`questionBg #E3F2FD→#16293C`、`error #C62828→#FF7B72`、`okText #2E7D32→#7FD88F`、`interrupted #8D6E63→#C3A69B`、`accent #1976D2→#2F6FD0`、`link #1565C0→#6CB0FF`。
@@ -309,6 +320,11 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 → 78=0.22.10 修「Termux 被系统冻结/降频后，断线不显示、模型和 Agent 永久空白，必须重启 App」。根因两层：① `loadModels/loadAgents/loadSessionMeta/loadHistory` 失败一次就放弃且把 loaded 置 true，服务器恢复后也不会再拉；② 请求失败时界面仍显示「空闲」，用户不知道已断。现失败不置位、5 秒起指数退避自动重试（上限 30 秒），成功才应用会话模型/Agent（`applySessionMeta(force)` + 清旧占位）；任何请求失败显示「⚠️ 服务器暂时无响应，正在自动重试…」，SSE 断开超 10 秒也显示；`onResume` 超 25 秒无心跳直接 `sseConn.disconnect()` 立即重连并补拉缺失数据；列表页加载失败 3 秒 × 4 次自动重试；新增 `AppLog` 写 `/sdcard/Download/opencode/app.log`；`SERVE_CMD` 前加 `termux-wake-lock`。服务端侧仍需给 Termux 关电池优化/允许后台活动；`versionCode 78`）。
 
 → 79=0.22.11 修「已重连、AI 在输出，壳还显示断线」（真机反馈）。根因：`connTrouble` 只由四个数据请求成功时清，SSE 心跳/正文增量不清；`scheduleDataRetry()` 又只重试首次加载失败（`!xxxLoaded`），进过页后再刷新失败既不重试也没人清 → 横幅永久点亮，且优先级压过「正在写回复」。现 ① 加 `lastSseBeatAt` + `sseAliveNow()`（服务端 15 秒一条心跳，25 秒内有任意一行即视为服务器活着），`refreshStatus()` 遇活的 SSE 直接自愈掉 `connTrouble`；② SSE 读循环每读到一行就 `markServerOk()`；③ 断开统一走新 `noteSseDown()`（含服务端正常关流 EOF，以前既不标记也不报错、线程空转）；④ `forceDataRetry` 让刷新失败也真进重试队列（5s→30s 退避，成功即停）；`versionCode 79`）。
+→ 80=0.23.0 UI 整理（`Palette` 加 `card()`/`cardBorder()` 卡片层级）：
+  ① 会话列表：`RowView`/`SessionAdapter` 卡片化（标题 16sp 主色单行 + 次级行 12sp 灰「状态 · 时间 · 模型 · tokens/费用」，左 3dp 竖条区分刚完成/在等/普通），新增搜索框本地过滤（`SearchWatcher`/`applyFilter`，不额外发请求），`＋ 新建会话` 改整行主色大按钮、刷新收成标题行 `⟳`；
+  ② 底部底栏收拢：只留 `🌐 浏览器` + `⚙ 连接/诊断` + 版本号，启动指令/复制指令/安装更新/停桥/崩溃日志折进可展开面板（`setDiagExpanded`），**列表加载失败自动展开**、有崩溃/桥在跑时 toggle 上外露提示；
+  ③ 聊天页：模型/Agent/思考三行合并成一行可点参数摘要条（`paramChip` + 可折叠 `paramBox`，原 Spinner 实例与逻辑不变，新增 static `AgentSelectListener` 刷新摘要），`diffBtn` 由 44dp Button 改成 12sp 轻量文字条（无改动弱化色、有改动显示文件数与 +/−）。
+  `versionCode 80`）。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
