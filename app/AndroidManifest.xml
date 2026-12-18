@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.opencode.client"
-    android:versionCode="82"
+    android:versionCode="83"
     android:versionName="0.24.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
@@ -38,6 +38,13 @@
             android:name=".ChatActivity"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".SettingsActivity"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
         <activity

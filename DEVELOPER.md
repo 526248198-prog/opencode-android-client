@@ -44,18 +44,20 @@
     ├── debug.keystore            # 调试签名，勿删！删了则更新包无法覆盖安装
     ├── OpenCodeClient.apk        # 构建产物（重新构建会覆盖）
     ├── res/values/               # strings.xml / styles.xml（主题 AppTheme）
-    ├── res/drawable/             # 0.24.0：19 个矢量图标 ic_*.xml（24dp viewport，着色由 Ui.tinted 完成）
+    ├── res/drawable/             # 0.24.0：20 个矢量图标 ic_*.xml（24dp viewport，着色由 Ui.tinted 完成）
     └── src/java/com/opencode/client/
-        ├── MainActivity.java     # 会话列表页
-        ├── ChatActivity.java     # 聊天页
+        ├── MainActivity.java     # 首页（会话列表 + 左侧抽屉，0.24.0 改版）
+        ├── ChatActivity.java     # 聊天页（0.24.0 改版）
+        ├── SettingsActivity.java # 0.24.0：设置页（主题三态 / 连接诊断 / 浏览器 / 更新 / 崩溃日志 / 版本）
         ├── WatchService.java     # 0.22.6：前台 Service 兜底（跑完叫你，App 被杀后仍提醒）
         ├── CrashLogger.java      # 进程级崩溃日志（0.21.0：闪退写 Download/opencode/crash-*.txt）
         ├── AppLog.java           # 运行日志（0.22.10：断线/重连/请求失败写 Download/opencode/app.log）
         ├── Palette.java          # 设计系统调色板（0.24.0：OpenCode tokens + 三态模式，旧语义名兼容映射）
         ├── Ui.java               # 0.24.0：纯 UI 小工具（圆角/水波/hairline/图标按钮/药丸按钮/ghost）
         ├── Edge.java             # 系统栏/键盘内边距（0.22.3：edge-to-edge 适配）
-        └── BrowserActivity.java  # 浏览器页（0.17.0；0.18.0 起带读桥）
-        └── BridgeServer.java     # 读桥（0.18.0：127.0.0.1:4098，随浏览器页生死）```
+        ├── BrowserActivity.java  # 浏览器页（0.17.0；0.18.0 起带读桥）
+        └── BridgeServer.java     # 读桥（0.18.0：127.0.0.1:4098，随浏览器页生死）
+```
 
 ## 3. 关键代码信息
 
@@ -81,6 +83,15 @@
   - ListView：透明分隔 + 8dp 间距，选中态透明；按下反馈改由 `RowView` 背景 `RippleDrawable(Palette.highlight(), 卡片底, null)` 提供（0.23.0 的 `drawSelectorOnTop` 灰色选中块会残留在一项上）。
   - 列表项点击：`r.state == STATE_DONE` 时置回 `NONE`（等结果态不动）。
   - 次级行顺序（0.23.1 修正）：第二行固定为「状态 · 时间 · tokens · 费用」（最多 2 行，`textSecondary` 色，**不再被长模型名挤掉**），模型名单独放第三行（11sp `textMuted`，空则隐藏）；左侧竖条高度 46dp。
+
+- **UI 重设计 Phase 3a（0.24.0）：首页 + 左侧抽屉（只改外观/导航，网络与列表逻辑零改动）**：
+  - 根布局 `FrameLayout`（内容层 + 抽屉覆盖层），`Edge.apply(root)` 照旧。顶栏 52dp：`ic_menu` 44dp 打开抽屉、标题「会话」18sp medium、右侧 `ic_search` 切换搜索条、`ic_plus` 新建会话；底部 1px hairline。原顶部刷新/主题/底部浏览器/诊断/启动指令按钮全部收进抽屉。
+  - 搜索条 `searchWrap` 默认收起（点顶栏放大镜/抽屉「搜索会话」展开）：22dp 圆角 `canvasWeak` 描边胶囊，内含 `ic_search` + `searchBox` + `searchClearBtn`（有输入才显示）；`SearchWatcher` 同时驱动 `updateSearchClear()` 与 `onSearchChanged()`；收起时清空关键词恢复完整列表。
+  - 状态行 `statusView` 12sp `textTertiary`（共 N 个/筛选 X/N/加载失败/重试中）；列表区 `listFrame` 内 `ListView`（无分隔、透明 selector 改 `Ui.rippleBorderless`）叠加 `emptyView`（`hasLoadedOnce` 控制：未加载完不闪空态；`allRows` 空 → 「还没有会话 / 点右上角 ＋ 新建一个会话」，`shownRows` 空 → 「没有匹配的会话 / 换个关键词试试」）。
+  - `RowView` 重写为扁平会话行：`minHeight 64dp`、状态圆点 8dp（无态 INVISIBLE，`STATE_DONE` 绿 / 等待蓝）、标题 15sp medium `text()` 单行省略、第二行 meta 12sp `textWeak()` 单行、第三行模型 11sp `textTertiary()`（空则隐藏）、行尾 `ic_more` 44dp 按钮直接 `showSessionMenu(pos)`；底部 hairline 左缩进 34dp。`SessionAdapter` 调 `rv.bind(act, position, row)`；点击/长按逻辑不变（点进清绿勾）。
+  - 左侧抽屉 `drawerOverlay`：全屏 `Palette.scrim()` 遮罩（点遮罩/返回键关闭）+ 宽 `min(320dp, 84% 屏宽)` 的右侧 18dp 圆角 `canvasWeak` 面板（elevation 12dp），`openDrawer/closeDrawer` 180/160ms 平移 + 遮罩淡入淡出，180ms 后隐藏 overlay；`onBackPressed` 优先关抽屉。面板内容：头部「OpenCode」+ `refreshBtn`（`ic_refresh` 44dp，刷新列表）+ `connStatus`（已连接绿 127.0.0.1:4097 / 未连接红提示看连接/诊断）；菜单行 `drawerRow`（22dp 着色图标 + 15sp 标签 + 圆角水波）：新建会话、搜索会话、—、设置（启动 `SettingsActivity`）、浏览器、连接/诊断（`diagToggle` 文案随状态追加「· 有崩溃日志 / · 桥运行中」，失败转红字）、—、主题（右侧 `themeValue` 当前档，点击 `Palette.cycle(this)` + recreate）；底部小字 `v版本 · 127.0.0.1:4097`。
+  - 诊断/更新/崩溃日志/版本方法静态化供设置页复用：`showDiagDialog(Activity)`、`installUpdate(Activity)`、`showCrashLog(Activity)`、`copyToClipboard(Activity, String)`、`appVersionName(Context)`，`SERVE_CMD` 放宽为包级 static；实例 `showDiagDialog()` 仅转发。`MainActivity` 记 `themeGen`，`onResume` 发现 `Palette.gen()` 变了（在设置页切了主题）就 `recreate()`。
+  - `setBusy` 仍通过 `refreshBtn`/`newBtn`（现均为 `ImageButton`）做 alpha 反馈。
 
 ### 3.2 ChatActivity.java（聊天页）
 
@@ -170,7 +181,7 @@
 - 工具行可见性（0.21.10）：事件驱动后暴露一个反直觉问题——`date` 这类工具从 started 到 success 只有 **约 160ms**（实测抓包），横幅刚 setText 就被下一次 `refreshStatus()` 摘掉，肉眼完全看不见（真机反馈「没看到齿轮」；旧 3 秒轮询反而因为采样+滞留看起来"更明显"）。现加 `lingerToolText` + `lingerHideTask`：工具完成时横幅改写 `✅ 已完成 · 目标`（失败 `❌ 工具失败`）并保持 **1.5 秒**再清；新工具开始 / 新一发 / 完成对账都会 `clearToolLinger()`。`refreshStatus()` 取值顺序变为 `currentToolText()` → `lingerToolText`。
 - 版本号可见（0.21.10）：列表页底部第二行右侧常驻灰色小字 `v<versionName>`（`PackageManager.getPackageInfo`），用来一眼确认「安装更新」是否真装上——之前装没装、装的是哪版全凭感觉。
 - 草稿保存（0.21.9）：`input` 内容在 `onPause` 写 `SharedPreferences(opencode_drafts)` 键 `d_<sessionID>`，进页 `restoreDraft()` 回填并置光标到末尾；`send()` 发出后立即清该草稿（避免下次进来回填已发内容）。以前打一半切出去查资料，回来字全没了。
-- 键盘修复（Android 15 edge-to-edge 下 `adjustResize` 可能失效）：`getWindow().setSoftInputMode(ADJUST_RESIZE)` + API 30+ 用 `WindowInsets.Type.ime()` 高度给 root 加 bottom padding（resize 已生效时 inset 为 0，不会双重顶起）；输入框获焦延迟 300ms 滚到底。**0.22.3 起统一并入 `Edge.apply(root, onImeOpen)`，同一处还补了状态栏 top 与导航栏 bottom，见 §3.5。**
+- 键盘修复（Android 15 edge-to-edge 下 `adjustResize` 可能失效）：`getWindow().setSoftInputMode(ADJUST_RESIZE)` + API 30+ 用 `WindowInsets.Type.ime()` 高度给 root 加 bottom padding（resize 已生效时 inset 为 0，不会双重顶起）；输入框获焦延迟 300ms 滚到底。**0.22.3 起统一并入 `Edge.apply(root, onImeOpen)`，同一处还补了状态栏 top 与导航栏 bottom，见 §3.6。**
 - 输入区尺寸约定：输入框 `minLines=3 maxLines=6`，按钮高 44dp、宽 ≥56dp、14sp（防误触下限，不再缩小；挤不出空间时砍按钮数量而不是缩小按钮——0.10.1 把停止移出底栏即此例）。
 - 可信运行状态（标题行 + 输入框上方固定横幅，同源显示，解决“长时间 AI 正在回复 不知道在干什么”）：
   - 状态机字段（全在 UI 线程读写，0.11.4 起 `session.status/error` 分支也在 `runOnUiThread` 内改状态：之前分支跑在 SSE 后台线程直接写状态调 `showDone()`，与 `setBusy` post 到主线程的 `refreshStatus()` 穿插，出现过横幅 `✅ 已完成`、标题行还停在“正在写回复”的打架）：`runningTools`（LinkedHashMap partID→人话，并行工具取最后一个）、`writingShown`、`doneShowing`（✅ 2 秒窗口，`Handler.postDelayed`，主线程定时器非新线程）、`suppressDone`（abort/error/发送失败后 idle 不许显示 ✅）。
@@ -221,7 +232,15 @@
 - **Ui.java（0.24.0）**：纯 UI 小工具，无内部类：`dp/dpf/hairline()=1px/round/roundStroke/ripple/rippleStroke/rippleBorderless/tinted/iconButton/setIcon/pillButton(BTN_PRIMARY|NEUTRAL|DANGER)/ghostButton/medium()`。**GradientDrawable/RippleDrawable 每次调用都新建实例，禁止多个 View 共享同一可变实例**；`iconButton` 用 padding 实现 44–48dp 触控区与 20–24dp 图标；`tinted` 先 `mutate()` 再 `setTint` 防污染资源缓存。
 - **易漏点（0.22.1 补）**：`Color.parseColor("#…")` 之外还有直接写 `0xFF…` 的 **int 字面量**——表格单元格底色 `0xFFEEEEEE / 0xFFFFFFFF`、行内代码 `BackgroundColorSpan(0xFFF2F2F2)`。0.22.0 只换了 `parseColor`，漏掉这两处，深色下变成「白底浅字」，表格整片像空的（真机截图）。查漏命令：`grep -n '0x[0-9A-Fa-f]\{8\}' *.java`（`Palette.onAccent()` 恒白除外）。
 
-### 3.5 Edge.java（系统栏内边距 / edge-to-edge，0.22.3）
+### 3.5 SettingsActivity.java（设置页，0.24.0）
+
+- 纯 Java 分组列表，无 XML：顶栏 52dp（`ic_back` 44dp 返回 + 16sp medium「设置」+ hairline），`ScrollView` 内三组圆角卡片（`canvasWeak` 12dp 圆角 + 1px `border` 描边，行 `minHeight 52dp`、左列主文案 15sp + 副文案 12sp `textWeak`、行间 hairline 左右缩进 16dp、`Ui.ripple` 水波）。
+- **外观**：主题三态单选（跟随系统 / 浅色 / 深色），选中行右侧 `ic_check` 着 `Palette.accent()`；点击 `Palette.setMode(this, mode)` 持久化到同一份 `opencode_theme` prefs 并 `recreate()`；`onResume` 发现 `themeGen != Palette.gen()`（如在别处改档）也 `recreate()`。返回首页时 `MainActivity` 同样按 `themeGen` 重建。
+- **服务**：连接/诊断（转发 `MainActivity.showDiagDialog(this)`，副文案反映桥运行中/有崩溃日志）、浏览器（启动 `BrowserActivity`，副文案显示桥是否在跑）、服务器地址 `127.0.0.1:4097`、浏览器读桥 `127.0.0.1:4098`（只读展示）。
+- **关于**：安装更新（`MainActivity.installUpdate(this)`）、查看崩溃日志（仅 `CrashLogger.latest(this) != null` 时显示，转发 `MainActivity.showCrashLog(this)`）、版本 `v<versionName>`。
+- 清单已注册 `SettingsActivity`（portrait、configChanges 同现有 Activity、`exported="false"`）。
+
+### 3.6 Edge.java（系统栏内边距 / edge-to-edge，0.22.3）
 
 - **背景**：targetSdk 35 在 Android 15 上**强制 edge-to-edge**，窗口内容会画到状态栏、导航栏底下。本项目是纯代码布局，从未处理 insets——真机表现：聊天页标题「GitHub官方地址获取」被状态栏的时间和信号图标压住（截图实证），列表页靠 `dp(24)` 顶部 padding 碰巧躲过，底部输入栏也可能贴到导航条上。
 - **做法**：`Edge.apply(root[, onImeOpen])` 给根布局挂 `setOnApplyWindowInsetsListener`，把 `statusBars | displayCutout` 的 top 与 `navigationBars / ime` 取最大后的 bottom **加到原有 padding** 上（记住原值，避免每帧累加）。API < 30 直接 return：老系统默认 `fitsSystemWindows`，内容本来就在栏下方。
@@ -350,6 +369,9 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
    ① 新增 `Ui.java`（圆角/水波/hairline/图标按钮/药丸/ghost/medium 字重）与 19 个 `res/drawable/ic_*.xml` 矢量图标；`build-apk.sh` 加 `aapt2 link --java build/gen` 生成 R.java；
    ② `Palette` 按 OpenCode 桌面 tokens 重定色（中性黑白主色、新 tokens、`setMode`），旧语义方法名保留映射；
    ③ `ChatActivity` 全页视图重排：52dp 顶栏（返回+标题）、参数摘要/改动上下文栏、隐藏滚动条消息区 + 40dp 圆形回到底部、停靠输入区上方的权限/提问卡片、状态行、悬浮圆角 26dp 输入区（＋/输入/发送/独立停止）；消息渲染改用户右侧圆角气泡 + 助手全宽无气泡，代码块带语言标签与复制按钮、表格/思考块/轻量行内 Markdown 统一新样式；状态文案去 emoji；SSE/发送/审批/提问/草稿/翻页/流式节流逻辑未改。`versionCode 82`。
+→ 83=0.24.0 UI 重设计 Phase 3a：首页 + 左侧抽屉 + 设置页（业务逻辑零改动）：
+   ① `MainActivity` 顶栏重排（☰ + 「会话」+ 搜索/新建图标），可收起圆角搜索条，`statusView` 计数/空态占位，`RowView` 改扁平会话行（8dp 状态点 + 标题/meta/模型三行 + 行尾 ⋯ + hairline），列表按下反馈改 `RippleDrawable`；原主题/浏览器/诊断/启动指令收进左侧抽屉（遮罩 + 圆角面板、头部连接状态、刷新、设置/浏览器/连接诊断/主题/版本），`onBackPressed` 优先关抽屉，`themeGen` 跟随设置页改档重建；
+   ② 新增 `SettingsActivity`（主题三态单选、连接/诊断、浏览器、服务器地址/读桥信息、安装更新、崩溃日志条件显示、版本）并在清单注册；`showDiagDialog/installUpdate/showCrashLog/copyToClipboard/appVersionName` 静态化复用；新增 `ic_theme.xml`（图标 20 个）。`versionCode 83`。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
