@@ -365,9 +365,17 @@ public class ChatActivity extends Activity {
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         mLp.leftMargin = dp(8);
         modelRow.addView(modelSpinner, mLp);
+        // 0.25.0：点击模型下拉改为打开按供应商分组折叠的选择框（Spinner 仍是状态载体，
+        // 发送/思考档位逻辑完全复用原选中项）。
+        modelSpinner.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == android.view.MotionEvent.ACTION_UP) {
+                showModelSearchDialog();
+            }
+            return true;
+        });
         // 0.22.8：开放 openrouter 后模型上百个，Spinner 里翻找太痛苦，右侧加搜索入口。
         ImageButton modelSearchBtn = Ui.iconButton(this, R.drawable.ic_search,
-                Palette.textWeak(), "搜索模型", 44, 20);
+                Palette.textWeak(), "选择模型", 44, 20);
         LinearLayout.LayoutParams mslp = new LinearLayout.LayoutParams(dp(44), dp(44));
         mslp.leftMargin = dp(4);
         modelRow.addView(modelSearchBtn, mslp);
@@ -2701,8 +2709,9 @@ public class ChatActivity extends Activity {
     // ---------- 模型 / Agent / 思考档位 初始值 ----------
 
     /**
-     * 0.22.8：模型搜索对话框。放开 openrouter 后 Spinner 动辄上百项，单纯点选翻不动。
-     * 一个输入框 + 过滤后的 ListView；选中即同步 Spinner（后续发送逻辑完全复用）。
+     * 0.25.0：按供应商（providerID）分组折叠的模型选择框。
+     * 组头显示 providerID 与数量，默认只展开当前选中模型所在组；搜索跨组过滤。
+     * 点模型行同步 modelSpinner 选中项，后续发送/思考档位逻辑完全复用原下拉。
      */
     private void showModelSearchDialog() {
         if (modelNames.isEmpty()) {
@@ -2711,89 +2720,209 @@ public class ChatActivity extends Activity {
         }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(12), dp(8), dp(12), dp(4));
+        box.setPadding(dp(12), dp(4), dp(12), 0);
 
         EditText query = new EditText(this);
-        query.setHint("搜索模型名 / 提供方");
+        query.setHint("搜索模型 / 供应商");
         query.setSingleLine(true);
         query.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         box.addView(query);
 
-        final java.util.ArrayList<Integer> hits = new java.util.ArrayList<>();
-        final ArrayAdapter<String> ad = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_1, new java.util.ArrayList<String>());
-        android.widget.ListView list = new android.widget.ListView(this);
-        list.setAdapter(ad);
-        box.addView(list, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(360)));
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        listBox.setPadding(0, dp(4), 0, dp(6));
+        sv.addView(listBox, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        box.addView(sv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(400)));
 
         final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
                 .setTitle("选择模型（共 " + modelNames.size() + " 个）")
                 .setView(box)
                 .setNegativeButton("取消", null)
                 .create();
-        fillModelSearch("", hits, ad);
-        list.setOnItemClickListener(new ModelPickListener(this, hits, dlg));
-        query.addTextChangedListener(new ModelSearchWatcher(this, hits, ad));
+        ModelGroupState st = new ModelGroupState(dlg, listBox);
+        int cur = modelSpinner != null ? modelSpinner.getSelectedItemPosition() : -1;
+        if (cur >= 0 && cur < modelNames.size()) {
+            st.expanded.add(modelGroupKey(cur));
+        } else if (!modelNames.isEmpty()) {
+            st.expanded.add(modelGroupKey(0));
+        }
+        fillModelGroupList(st);
+        query.addTextChangedListener(new ModelGroupWatcher(this, st));
         dlg.show();
     }
 
-    /** 搜索对话框的过滤逻辑：关键字为空显示全部；否则按标签（含 provider）不区分大小写包含匹配。 */
-    private void fillModelSearch(String query,
-                                 java.util.ArrayList<Integer> hits,
-                                 ArrayAdapter<String> ad) {
-        String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
-        hits.clear();
-        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
-        for (int i = 0; i < modelNames.size(); i++) {
-            String name = modelNames.get(i);
-            if (name == null) continue;
-            if (q.isEmpty() || name.toLowerCase(java.util.Locale.ROOT).contains(q)) {
-                hits.add(i);
-                labels.add(name);
-            }
-        }
-        ad.clear();
-        ad.addAll(labels);
-        ad.notifyDataSetChanged();
+    /** 按 providerID 分组：新供应商按自己 id 成组，不显示 baseURL 作为组名。 */
+    private String modelGroupKey(int index) {
+        String pid = (index >= 0 && index < modelProviderIDs.size())
+                ? modelProviderIDs.get(index) : "";
+        if (pid == null || pid.isEmpty()) return "（未设置）";
+        return pid;
     }
 
-    /** 搜索输入监听。必须 static 具名类（D8 8.2.2-dev 坑，见 DEVELOPER.md）。 */
-    private static class ModelSearchWatcher implements android.text.TextWatcher {
+    private static String modelGroupRowLabel(String pid, String rawName) {
+        if (rawName == null) return "";
+        String s = rawName;
+        String badge = "";
+        if (s.startsWith("🆓 ") || s.startsWith("💳 ")) {
+            int sp = s.indexOf(' ');
+            if (sp > 0) {
+                badge = s.substring(0, sp + 1);
+                s = s.substring(sp + 1);
+            }
+        }
+        if (!"（未设置）".equals(pid) && s.startsWith(pid + "/")) {
+            s = s.substring(pid.length() + 1);
+        }
+        return badge + s;
+    }
+
+    /** 重建分组折叠列表（组头 + 可折叠模型行）。搜索时跨组过滤并默认展开匹配组。 */
+    private void fillModelGroupList(ModelGroupState st) {
+        st.listBox.removeAllViews();
+        String q = st.query == null ? "" : st.query.trim().toLowerCase(java.util.Locale.ROOT);
+        boolean searching = !q.isEmpty();
+
+        java.util.LinkedHashMap<String, java.util.ArrayList<Integer>> groups =
+                new java.util.LinkedHashMap<>();
+        for (int i = 0; i < modelNames.size(); i++) {
+            String raw = modelNames.get(i);
+            if (raw == null) continue;
+            String pid = modelGroupKey(i);
+            String lower = raw.toLowerCase(java.util.Locale.ROOT);
+            if (searching && !lower.contains(q)
+                    && !pid.toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                continue;
+            }
+            java.util.ArrayList<Integer> list = groups.get(pid);
+            if (list == null) {
+                list = new java.util.ArrayList<>();
+                groups.put(pid, list);
+            }
+            list.add(i);
+        }
+
+        if (groups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText(searching ? "没有匹配的模型" : "还没有可用模型");
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            empty.setTextColor(Palette.textWeak());
+            empty.setPadding(dp(12), dp(16), dp(12), dp(16));
+            st.listBox.addView(empty);
+            return;
+        }
+
+        final int current = modelSpinner != null ? modelSpinner.getSelectedItemPosition() : -1;
+        for (java.util.Map.Entry<String, java.util.ArrayList<Integer>> e : groups.entrySet()) {
+            final String pid = e.getKey();
+            final java.util.ArrayList<Integer> indices = e.getValue();
+            final boolean expanded = searching
+                    ? !st.collapsed.contains(pid)
+                    : st.expanded.contains(pid);
+
+            LinearLayout header = new LinearLayout(this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setMinimumHeight(dp(44));
+            header.setPadding(dp(10), dp(10), dp(10), dp(10));
+            header.setBackground(Ui.rippleBorderless(Palette.highlight()));
+            TextView ht = new TextView(this);
+            ht.setText((expanded ? "▾ " : "▸ ") + pid + "（" + indices.size() + "）");
+            ht.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            ht.setTypeface(Ui.medium());
+            ht.setTextColor(Palette.text());
+            ht.setSingleLine(true);
+            ht.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            header.addView(ht, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            header.setOnClickListener(v -> {
+                if (searching) {
+                    if (st.collapsed.contains(pid)) st.collapsed.remove(pid);
+                    else st.collapsed.add(pid);
+                } else {
+                    if (st.expanded.contains(pid)) st.expanded.remove(pid);
+                    else st.expanded.add(pid);
+                }
+                fillModelGroupList(st);
+            });
+            st.listBox.addView(header, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            if (!expanded) continue;
+            for (int k = 0; k < indices.size(); k++) {
+                final int realIndex = indices.get(k);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(44));
+                row.setPadding(dp(28), dp(8), dp(12), dp(8));
+                row.setBackground(Ui.rippleBorderless(Palette.highlight()));
+
+                TextView mt = new TextView(this);
+                mt.setText(modelGroupRowLabel(pid, modelNames.get(realIndex)));
+                mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                mt.setTextColor(realIndex == current ? Palette.accent() : Palette.text());
+                mt.setSingleLine(true);
+                mt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(mt, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                if (realIndex == current) {
+                    TextView mark = new TextView(this);
+                    mark.setText("当前");
+                    mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    mark.setTextColor(Palette.accent());
+                    mark.setPadding(dp(8), 0, 0, 0);
+                    row.addView(mark);
+                }
+                row.setOnClickListener(v -> {
+                    if (modelSpinner != null) modelSpinner.setSelection(realIndex);
+                    st.dlg.dismiss();
+                });
+                st.listBox.addView(row, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            View line = new View(this);
+            line.setBackgroundColor(Palette.border());
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.hairline());
+            llp.leftMargin = dp(10);
+            llp.rightMargin = dp(10);
+            st.listBox.addView(line, llp);
+        }
+    }
+
+    /** 分组模型选择框状态。static 具名类（D8 坑见 DEVELOPER.md）。 */
+    private static class ModelGroupState {
+        final android.app.AlertDialog dlg;
+        final LinearLayout listBox;
+        final java.util.HashSet<String> expanded = new java.util.HashSet<>();
+        final java.util.HashSet<String> collapsed = new java.util.HashSet<>();
+        String query = "";
+        ModelGroupState(android.app.AlertDialog d, LinearLayout b) {
+            dlg = d;
+            listBox = b;
+        }
+    }
+
+    /** 分组选择框搜索输入监听。必须 static 具名类（D8 8.2.2-dev 坑）。 */
+    private static class ModelGroupWatcher implements android.text.TextWatcher {
         private final ChatActivity act;
-        private final java.util.ArrayList<Integer> hits;
-        private final ArrayAdapter<String> ad;
-        ModelSearchWatcher(ChatActivity a, java.util.ArrayList<Integer> h, ArrayAdapter<String> d) {
+        private final ModelGroupState st;
+        ModelGroupWatcher(ChatActivity a, ModelGroupState s) {
             act = a;
-            hits = h;
-            ad = d;
+            st = s;
         }
         @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {
         }
         @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
         }
         @Override public void afterTextChanged(android.text.Editable s) {
-            act.fillModelSearch(s == null ? "" : s.toString(), hits, ad);
-        }
-    }
-
-    /** 搜索结果点击：把 Spinner 选中项挪到对应真实下标，再关掉对话框。 */
-    private static class ModelPickListener
-            implements android.widget.AdapterView.OnItemClickListener {
-        private final ChatActivity act;
-        private final java.util.ArrayList<Integer> hits;
-        private final android.app.AlertDialog dlg;
-        ModelPickListener(ChatActivity a, java.util.ArrayList<Integer> h,
-                          android.app.AlertDialog d) {
-            act = a;
-            hits = h;
-            dlg = d;
-        }
-        @Override public void onItemClick(android.widget.AdapterView<?> parent,
-                                          View view, int position, long id) {
-            if (position < 0 || position >= hits.size()) return;
-            act.modelSpinner.setSelection(hits.get(position));
-            dlg.dismiss();
+            st.query = s == null ? "" : s.toString();
+            act.fillModelGroupList(st);
         }
     }
 

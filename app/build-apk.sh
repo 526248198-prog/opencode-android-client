@@ -25,6 +25,7 @@ echo "==[2/6] link manifest+resources =="
   -I "$LINK_JAR" \
   --manifest AndroidManifest.xml \
   -R build/resc/res.zip \
+  -A assets \
   --auto-add-overlay \
   --java build/gen \
   --min-sdk-version 26 \

@@ -618,6 +618,12 @@ public class MainActivity extends Activity {
 
         drawerMenu.addView(drawerDivider());
 
+        // 0.25.0：模型供应商管理入口（统一管理内置/自定义供应商，空间更大放抽屉）
+        TextView lProviders = plainLabel("模型供应商");
+        drawerMenu.addView(drawerRow(lProviders, R.drawable.ic_provider, v -> {
+            closeDrawer();
+            startActivity(new android.content.Intent(this, ProvidersActivity.class));
+        }));
         TextView lSettings = plainLabel("设置");
         drawerMenu.addView(drawerRow(lSettings, R.drawable.ic_settings, v -> {
             closeDrawer();

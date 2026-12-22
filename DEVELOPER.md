@@ -10,7 +10,7 @@
 
 - **解决的痛点**：Termux 里敲命令、看刷屏输出，在手机上极易误触。App 只做“大按钮 + 会话列表 + 聊天”，防误触优先。
 - **不做的事**：不复刻 OpenCode Web UI；不自己实现 Agent / 模型调用 / 工具系统；不加项目管理、世界书、角色卡等多余功能。
-- **运行环境**：OpenCode Server（2026-11 实测 `2.1.4`；文档主体按 `2.0.12` 核实）跑在同一台手机的 Termux 里，App 通过 `http://127.0.0.1:4097` 直连。Server 有鉴权（`OPENCODE_SERVER_PASSWORD`，本机回环使用，App 用 HTTP Basic `opencode:<你的密码>`；V1 老服务仍在 `4096` 跑 `1.18.29` 进程，未动）。V1（`opencode1 1.18.32`）与 V2（`opencode 2.x`）双装共存，App 只连 V2。
+- **运行环境**：OpenCode Server（2026-12 实测 `2.2.5`；此前 2026-11 实测 `2.1.4`，文档主体按 `2.0.12` 核实）跑在同一台手机的 Termux 里，App 通过 `http://127.0.0.1:4097` 直连。Server 有鉴权（`OPENCODE_SERVER_PASSWORD`，本机回环使用，App 用 HTTP Basic `opencode:<你的密码>`；V1 老服务仍在 `4096` 跑 `1.18.29` 进程，未动）。V1（`opencode1 1.18.32`）与 V2（`opencode 2.x`）双装共存，App 只连 V2。
 - **密码不写进源码**（0.21.6 起，本仓库公开）：App 启动时读 `/sdcard/Download/opencode/server_password.txt` 的**第一行**当密码；文件不存在/为空/读不到就用占位符 `YOUR_SERVER_PASSWORD`（连不上会 401）。所以首次使用要自己建这个文件：
 
   ```bash
@@ -25,7 +25,7 @@
 | 项 | 值 | 说明 |
 |---|---|---|
 | Termux | **F-Droid 版**（版本号不重要） | Play 商店版已废弃、装不了新包；这里只用来跑 `opencode serve` |
-| OpenCode | **2.1.4（V2 API）**（此前 2.0.12 已验证） | **最关键**。V1/V2 的接口、SSE、鉴权、消息结构完全不同，按 V1 抄必崩（本文档里 V1 记录均已标「存档/已退役」）。2.1.x 起 keep-alive 空闲约 6 秒即关，客户端必须 `Connection: close`，见 §3.1 |
+| OpenCode | **本机 2.2.5（V2 API）**（2.1.4 / 2.0.12 已验证） | **最关键**。V1/V2 的接口、SSE、鉴权、消息结构完全不同，按 V1 抄必崩（本文档里 V1 记录均已标「存档/已退役」）。2.1.x 起 keep-alive 空闲约 6 秒即关，客户端必须 `Connection: close`，见 §3.1。2.2.5 新增集成/凭据管理接口，见 §4 |
 | Android SDK | `build-tools 34.0.4` + `platforms android-35`（编译）/ `android-33`（链接） | `35.0.1` 的 `aapt2` 在本机报 `Exec format error`，只能用 `34.0.4` |
 | JDK | 21（`javac --release 17`） | 见第 5 节 |
 | 手机 | Android 8.0+（minSdk 26，targetSdk 35） | WebView 需为系统/Chrome 提供方 |
@@ -44,11 +44,16 @@
     ├── debug.keystore            # 调试签名，勿删！删了则更新包无法覆盖安装
     ├── OpenCodeClient.apk        # 构建产物（重新构建会覆盖）
     ├── res/values/               # strings.xml / styles.xml（主题 AppTheme）
-    ├── res/drawable/             # 0.24.0：20 个矢量图标 ic_*.xml（24dp viewport，着色由 Ui.tinted 完成）
+    ├── res/drawable/             # 0.24.0：20 个矢量图标 ic_*.xml；0.25.0 加 ic_provider.xml（共 21 个）
+    ├── assets/                   # 0.25.0：随 APK 打包的 Termux 侧脚本
+    │   └── opencode-provider-helper.py  # 自定义供应商配置助手（只改非密钥字段）
     └── src/java/com/opencode/client/
-        ├── MainActivity.java     # 首页（会话列表 + 左侧抽屉，0.24.0 改版）
-        ├── ChatActivity.java     # 聊天页（0.24.0 改版）
+        ├── MainActivity.java     # 首页（会话列表 + 左侧抽屉，0.24.0 改版；0.25.0 抽屉加「模型供应商」）
+        ├── ChatActivity.java     # 聊天页（0.24.0 改版；0.25.0 模型选择框按供应商分组折叠）
         ├── SettingsActivity.java # 0.24.0：设置页（主题三态 / 连接诊断 / 浏览器 / 更新 / 崩溃日志 / 版本）
+        ├── ProvidersActivity.java # 0.25.0：模型供应商管理页（自定义 + 内置供应商 / 凭据管理）
+        ├── ProvidersApi.java     # 0.25.0：集成 / 凭据 / 模型 / /models 拉取的 HTTP 封装
+        ├── TermuxHelper.java     # 0.25.0：Termux RUN_COMMAND 调用与结果轮询（不传 API Key）
         ├── WatchService.java     # 0.22.6：前台 Service 兜底（跑完叫你，App 被杀后仍提醒）
         ├── CrashLogger.java      # 进程级崩溃日志（0.21.0：闪退写 Download/opencode/crash-*.txt）
         ├── AppLog.java           # 运行日志（0.22.10：断线/重连/请求失败写 Download/opencode/app.log）
@@ -161,7 +166,7 @@
 - 假断线自愈（0.22.11，真机反馈「有时断线，重连已成功、AI 都在输出了，壳还显示断线」）：根因两层。① `connTrouble` 只有四个数据请求成功时 `markServerOk()` 才清，**SSE 心跳和正文增量完全不清它**；② `scheduleDataRetry()` 只重试 `!xxxLoaded`（首次加载失败），进过页之后再刷新失败（重连补漏那次 `loadHistory()`、`onServerIdle()` 那次）既不重试、也没人清 → 横幅永久点亮；而 `refreshStatus()` 里它优先级高于「正在写回复」，于是文字一行行在出、横幅还钉着「服务器暂时无响应」。现：① 新增 `lastSseBeatAt`（真正读到一行的时间，`: heartbeat` 也算，**连接建立那一刻不算**）+ `sseAliveNow()`（`sseOk && 25 秒内有过一行`）；② `refreshStatus()` 里 `connTrouble` 若 `sseAliveNow()` 成立就直接自愈清掉，只有真收不到心跳才显示「服务器暂时无响应」；③ SSE 读循环每读到一行就 `markServerOk()`，横幅立刻摘；④ 新增 `noteSseDown()` 统一收口断开——「读异常」和「服务端正常关流（`readLine()` 回 null）」都走它（后者以前既不标记 `sseOk=false` 也不报错，重连线程空转），10 秒未恢复才置 `connTrouble`，3 秒后重连；⑤ 新增 `forceDataRetry`：已加载过的请求刷新失败也置位，`scheduleDataRetry()` 据此强制重拉四项（5 秒起指数退避、上限 30 秒，成功即停），不再出现「失败了但没人重试」。
 - 重拉历史后的增量去重（0.21.15）：`session.text.delta` 只带 `assistantMessageID`（无 partID），流式一律以 `messageID` 为键存 `partViews/partBuf`；而 `GET /api/session/:id/message` 的 `content[]` **实测没有 `id`**，历史渲染只能用 `mid#index` 兜底。两边键对不上 → 重拉历史后迟到的增量找不到视图，会在气泡末尾**另起一个 TextView 只写尾巴**（表现为同一段话重复一截）。现 `addPartView()` 额外把本条消息**最后一个 text 视图**登记一条 `mid` 别名（`partViews`/`partBuf` 同键，buffer 用已渲染全文播种），重拉后增量接着往下写；`addCollapsedReasoning()` 同样按 `mid` 登记 `ReasonBlock`（`buf` 播种历史思考、`done=true`），迟到的 `reasoning.delta` 接在后面而不是再开一个「思考中…」块。
 - 防丢 idle：`lastEventAt` + `busy` 30s 无事件 → 轮询 `GET /api/session/active`（`{data:{sid:…}}`，sid **不在表里即 idle**，替代已消失的 V1 `GET /session/status` 全量表）；SSE 重连成功同样对账。`applyPolledStatus`（busy/retry 三态机）已删，`retryText` 字段保留待 V2 retry 语义明确后再接。
-- 模型搜索（0.22.8）：放开 openrouter 后下拉上百项，Spinner 里翻找太痛苦。模型行右侧加 `🔍` 按钮（44dp×48dp，`contentDescription="搜索模型"`），点开 `AlertDialog`：顶部输入框 + 下方 `ListView`（高 360dp）。输入即时过滤（`ModelSearchWatcher`，标签含 provider 名，不区分大小写），点结果把 `modelSpinner.setSelection(真实下标)` 后关框——发送/档位逻辑完全复用原下拉。模型未加载时按钮只弹「模型还没加载好」。对话框/列表文字色跟随 `Palette.apply()` 的主题；`ModelSearchWatcher` / `ModelPickListener` 均为 **static 具名类**（D8 坑见 3.1）。
+- 模型搜索（0.22.8，0.25.0 改为分组折叠）：放开 openrouter 后下拉上百项，Spinner 里翻找太痛苦。模型行右侧 `🔍` 按钮与**点击模型下拉框本身**（`OnTouchListener` 拦截，`modelSpinner` 仍是状态载体）都打开 `showModelSearchDialog()`：顶部搜索框 + 下方 `ScrollView` 自绘分组列表（高 400dp），按 `providerID` 分组折叠，组头 `▾/▸ <providerID>（数量）`，默认只展开当前选中模型所在组，**不显示 baseURL**；新自定义供应商按自己的 providerID 成组、模型全部显示。搜索跨组过滤（匹配模型标签或 providerID，不区分大小写）并默认展开匹配组；点模型行 `modelSpinner.setSelection(真实下标)` 后关框，发送/档位逻辑完全复用原下拉；当前项标「当前」。模型未加载时按钮只弹「模型还没加载好」。`ModelGroupState` / `ModelGroupWatcher` 均为 **static 具名类**（D8 坑见 3.1）；旧 `ModelSearchWatcher` / `ModelPickListener` / `fillModelSearch` 已删除。
 - 模型/Agent/思考 下拉初始值 = 会话真实状态（0.20.0）：进页 `loadSessionMeta()` 读 `GET /api/session/:id` 的 `agent` 与 `model{providerID,id,variant}`，等 `loadModels`/`loadAgents` 都回来后由 `applySessionMeta()` 只应用一次并**选中真实那一项**（不再用「默认（跟随会话）」占位；会话没存则插「（未设置）」占位，空 id = 发送时不切、用服务端默认）。会话当前模型若不在可显示列表（如 opencode 收费模型），插到下拉最前显示真实身份，做到“是什么就显示什么”。
 - 模型下拉（0.22.8 起）：`GET /api/model`（`{data:[{id,modelID,providerID,name,cost[],variants[]}]}`）。**opencode 仍只显示免费**（`cost` 全零，2026-10 实测 84 个里 10 个免费如 `deepseek-v4.1-flash-free`），**其他 provider（openrouter 等）全部显示**——免费额度不够时用户要能切过去。排序：opencode 在前，同 provider 内免费在前，再按 `modelID`。标签带 `🆓`/`💳` 前缀（`isFreeModel()` 判定），空 `cost` 按收费显示。**不迁 openrouter key**：只显示 Server 里已配好的模型，切过去靠 `POST /api/session/:id/model`。
 - Agent 下拉：`GET /api/agent`（`{data:[{id,name,mode}]}`，`mode=="primary"` 且排除 `compaction/summary/title`；V2 `id`（如 `build`）与 `name`（如 `Build`）分离，发送用 **id**）。与「思考」同行各占一半（0.20.0 起，「Agent:」在左、「思考:」在右），省一整行。
@@ -262,7 +267,28 @@
 - **取舍**：现在 padding 加在**根布局**上，所以状态栏那条带子显示的是页面底色（`pageBg`），不是顶栏颜色；要「顶栏颜色延伸到状态栏后面」得把 inset 加到顶栏自身并让顶栏背景铺到 y=0，改动更大，暂不做。
 - **验证**：Android 15 真机，聊天页标题不被时间/图标遮挡、输入框随手势条留白；键盘弹出时输入栏在键盘上方且不被二次顶起。
 
-## 4. Server API 表（OpenCode 2.0.12 已核实，App 只连 V2）
+### 3.7 模型供应商管理（0.25.0）
+
+- **入口**：主界面左侧抽屉「模型供应商」→ `ProvidersActivity`（`MainActivity` 的抽屉行在「设置」上方）。聊天页顶部模型摘要/下拉保留不变。
+- **统一管理**：一页内分「自定义供应商」「内置供应商」「Termux 助手」三块。自定义供应商显示名称/ID/模型数/Base URL/密钥是否已配置，可点开编辑、可删除（二次确认）；内置供应商来自 `GET /api/integration` 的已连接项（`connections[]` 含 `credential`/`env` 及 `status` 告警），点击可替换 Key 或移除凭据；「添加内置供应商」提供可搜索选择器（只列 `methods[]` 含 `{"type":"key"}` 的集成，按名称排序）。
+- **自定义供应商配置**：`opencode.json` 顶层 `providers.<id>`：
+  ```json
+  {"name":"显示名","package":"@opencode/ai/providers/openai-compatible",
+   "settings":{"baseURL":"https://…/v1"},"models":{"model-id":{"name":"model-id"}}}
+  ```
+  其他顶层字段（`plugins`/`mcp` 等）原样保留；已有 provider 的其他字段也保留。
+- **Termux 助手（`TermuxHelper.java` + `assets/opencode-provider-helper.py`）**：
+  - App 沙箱不能直接写 `~/.config/opencode/opencode.json`，改由 Termux `RUN_COMMAND` 调 Python 脚本：`python3 ~/.config/opencode/opencode-provider-helper.py <ping|list|upsert|delete> <base64url(json)>`。Intent 发往 `com.termux/.app.RunCommandService`（action `com.termux.RUN_COMMAND`，extras 均为 String：`RUN_COMMAND_PATH`=Termux python3、`RUN_COMMAND_ARGUMENTS`、`RUN_COMMAND_WORKDIR`、`RUN_COMMAND_BACKGROUND="0"`、`RUN_COMMAND_SESSION_ACTION="0"`）。
+  - 清单已加 `com.termux.permission.RUN_COMMAND` 与 `<queries><package com.termux/></queries>`。Termux 侧需 `~/.termux/termux.properties` 含 `allow-external-apps = true` 并 `termux-reload-settings`。
+  - 首次使用未检测到助手时：自动弹配置说明对话框，并保留顶部横幅 + 页面底部「Termux 助手配置说明」常驻入口；含「复制安装命令」（幂等：把 APK assets 导出的 `/sdcard/Download/opencode/opencode-provider-helper.py` 复制到 `~/.config/opencode/`、chmod 700、补 `allow-external-apps` 行、reload）与「重新检测」（走 `ping`）。超时/不可用统一映射为 `ERR_TIMEOUT`/`ERR_MISSING` 中文提示，写操作失败时也会弹说明。
+  - 结果文件 `/sdcard/Download/opencode/provider_helper_result.json` 用 `requestId` 匹配，App 每 150ms 轮询（list/ping 约 4.5–5s，写操作 8s 超时）；脚本原子写结果（临时文件+`os.replace`，共享存储不支持 rename 时退回覆写）。
+  - 脚本修改 `opencode.json` 前备份 `opencode.json.bak`（600），临时文件 fsync 后 `os.replace`，最终 `chmod 600`；只返回非密钥元数据。
+- **API Key 安全**：Key **不经过 Termux 参数/脚本/opencode.json/公共存储/日志/界面回显**。App 直接 `POST /api/credential` 存入 OpenCode 凭据库（`ProvidersApi.replaceCredential`：新建 `activate=true` 凭据成功后删除该 integration 的旧凭据；`deleteCredentialsForIntegration` 用于删除供应商/移除内置凭据）。`GET /api/credential` 响应含明文 key，`ProvidersApi.listCredentials()` 只取 `id/integrationID/label/active`；唯一读取明文的是 `activeKeyForIntegration()`（编辑自定义供应商时 Key 留空，内存内取旧 key 去请求 `/models`，不打印不落盘）。
+- **模型列表**：表单里「从 /models 获取」用当前输入 Key（编辑留空则取已存 key）请求 `baseURL/models`，404/405 时再试 `baseURL/v1/models`（已以 `/v1` 结尾则只试一次）；401/403 直接提示鉴权失败；兼容 `{data:[{id}]}`、`{data:{id:…}}`、裸数组、字符串项；结果与文本框已有手动项合并去重。模型 ID 每行一个，保存前校验 ID（`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`，且不能与已有内置/自定义 ID 冲突）、显示名、Base URL（http/https + host）。
+- **热加载**：保存/删除自定义供应商、替换/移除内置凭据后调 `POST /api/location/reload`（`{}`，204），不重启 4097 server。
+- **纯 Java 无 XML**，遵循 `Palette`/`Ui`/`Edge`/`CrashLogger`；`ProvidersActivity.IntegrationInfo`、`ProviderRow`、`PickerWatcher` 与 `ProvidersApi.Resp`/`Cred`/`ModelFetchException` 均为 static 具名内部类（D8 约束）。
+
+## 4. Server API 表（OpenCode 2.0.12 已核实、2.2.5 补充集成/凭据接口，App 只连 V2）
 核实方式：`https://opencode.ai/v2/openapi.json`（117 接口，已存 `$PREFIX/tmp/v2-openapi.json` 即 `/data/data/com.termux/files/usr/tmp/v2-openapi.json`）+ 本机 `2.0.12` 实测（4097 端口测试会话，事后已删）。**全部要 Basic 鉴权**（`opencode:<密码>`，密码来源见第 1 节），**全部包 `{data}` 信封**（列表另有 `cursor` 分页）。V1 表（`1.18.29`）已退役，见 git 历史。
 
 | 方法与路径 | 用途 | 备注 |
@@ -288,6 +314,15 @@
 | `GET /api/form?sessionID=` | 待答提问 `{data:[{id^frm_,title,fields[]}]}` | field `{key,title,description,type,options[{value,label,description}],custom,required,hidden}` |
 | `POST /api/session/:sid/form/:fid/reply` | 提交 `{"answer":{key: value\|[values]\|bool}}` | `optionValue()` 做 label→value 回查 |
 | `DELETE /api/session/:sid/form/:fid` | 跳过提问（取消表单） | 替代 V1 `POST /question/:rid/reject` |
+| `GET /api/integration` | 供应商集成目录 `{data:[{id,name,methods[],connections[]}]}` | 2.2.5 实测 338 项；`methods` 含 `{type:"key"}` / `{type:"env",names[]}` / `{type:"oauth"}`；`connections` 含 `{type:"credential",id,label,method,status?}` 或 `{type:"env"}` |
+| `GET /api/provider` | 已配置的供应商 `{data:[{id,…}]}` | 含内置已连接与 `opencode.json` 里的自定义供应商（需 reload 后出现） |
+| `GET /api/model` | 模型列表 `{data:[…]}` | 2.2.5 实测 450 条（openrouter 353 / opencode 95 / deepseek 2），字段同前 |
+| `GET /api/credential` | 凭据列表 `{data:[{id,integrationID,label,active,value{type,key}}]}` | **响应含明文 key**；App 只读元数据，禁止打印/落盘 |
+| `POST /api/credential` | 新建凭据：`{"id":"cred_xxx","integrationID","label","value":{"type":"key","key"},"activate":true}` → 200 | 替换 Key = 先建新的并激活，再删旧凭据 |
+| `DELETE /api/credential/:id` | 删除凭据 → 204 | 移除内置凭据 / 删除自定义供应商清理 key |
+| `POST /api/credential/:id/activate` | 激活指定凭据 | 本次未使用（新建时 `activate=true`） |
+| `PATCH /api/credential/:id` | 仅可改 `label` | 本次未使用 |
+| `POST /api/location/reload` | 热加载配置（body `{}` 亦可）→ 204 | 改完 `opencode.json` / 凭据后调用，不重启 server |
 
 明确无接口（实测 404 / openapi 无）：`GET /session/:id/todo`（待办显示已隐藏）、`GET /session/status`（V1 全量表）、V1 全套裸路径（`/session`、`/event`、`/permission`、`/question`、`/config/providers`、`/agent`、`/prompt_async`、`/abort`——打 V2 会返回 HTML 或 4xx）。
 
@@ -298,7 +333,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 ### 4.1 上游依赖与版本锁定（硬规矩）
 
 - **唯一上游**：OpenCode Server 的 V2 API（§4 那张表）。App **不实现** Agent、模型调用、工具系统、联网搜索——全部由 server 承担（见 §1「不做的事」）。稳定性公式是「**自己代码少变 × 上游接口不变**」，上游已免费维护的那半边不要拿回客户端重写，那是净负债。
-- **锁定版本**：本机 `2.1.4`（`GET /api/info` 的 `version` 自证）。**不追新、不自动升级**；升级是独立动作，必须过下面检查表。V1 老服务留在 `4096`（`1.18.29`）不动、App 只连 V2 `4097`——双装共存是版本锁的物理手段，别为了清爽卸掉。
+- **锁定版本**：本机 `2.2.5`（2026-12 `GET /api/info` 的 `version` 自证；此前锁定 `2.1.4`）。**不追新、不自动升级**；升级是独立动作，必须过下面检查表。V1 老服务留在 `4096`（`1.18.29`）不动、App 只连 V2 `4097`——双装共存是版本锁的物理手段，别为了清爽卸掉。
 - **已吃过的接口漂移**（同类变更还会再来，当预警信号看）：
 
   | 变更 | 客户端症状 | 当时的处理 |
@@ -310,7 +345,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 
 - **升级前必查**（逐条过，命中任一条都要真机复验）：
   1. `GET /api/info` 的 `version` + diff `https://opencode.ai/v2/openapi.json`：新增/删除/改名接口；
-  2. 连接层：keep-alive 空闲时长、是否回 `Connection: close`、SSE 心跳间隔（2.1.4 = 约 6 秒关连接 / 15 秒一次心跳）；
+  2. 连接层：keep-alive 空闲时长、是否回 `Connection: close`、SSE 心跳间隔（2.1.x 实测约 6 秒关连接 / 15 秒一次心跳；2.2.5 下短请求仍统一 `Connection: close`）；
   3. 信封与鉴权：`{data}` 包、Basic、SSE 事件 `type` 命名（`session.tool.*` / `session.execution.*` / `session.text.delta`）；
   4. 消息结构：`content[]` 的 part 种类、`error{}` 挂在哪层、`id` 是否可空；
   5. `Model.Ref` 字段名（`id`，不是 `modelID`）与 `variants[]` 思考档位；
@@ -325,7 +360,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
   cd "/sdcard/opencode伪安卓版/app"
   bash build-apk.sh
   ```
-  依次做：`aapt2 compile → aapt2 link（--java build/gen 生成 R.java）→ javac（编译 build/gen + src/java）→ d8 → zipalign → apksigner`，产物 `app/OpenCodeClient.apk`。0.24.0 起聊天页用 `R.drawable.ic_*`，构建脚本加 `--java build/gen` 生成 R.java 并纳入 javac 源列表。
+  依次做：`aapt2 compile → aapt2 link（--java build/gen 生成 R.java）→ javac（编译 build/gen + src/java）→ d8 → zipalign → apksigner`，产物 `app/OpenCodeClient.apk`。0.24.0 起聊天页用 `R.drawable.ic_*`，构建脚本加 `--java build/gen` 生成 R.java 并纳入 javac 源列表。0.25.0 起 `aapt2 link` 加 `-A assets`，把 `app/assets/opencode-provider-helper.py` 打进 APK（`TermuxHelper.exportScript` 运行时导出到 `/sdcard/Download/opencode/`）。
 - **工具链（勿升级）**：`build-tools/34.0.4` + `platforms/android-35` 编译 + `platforms/android-33` 链接 + `javac --release 17`。教训：`35.0.1` 的 `aapt2` 在本机报 `Exec format error`，只能用 `34.0.4`（Gloomfall 同款已验证）。
 - **安装**：项目已在手机存储，安装器可直接读取，无须再复制到 Download：
   ```
@@ -395,6 +430,11 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
    ① 断线时首页列表区直接显示断线卡片（标题「连不上 OpenCode 服务器」+ 错误一行 + 46dp「复制启动指令」主按钮 + 提示每 3 秒自动重试）；首页可见期间无限自动重试，连上自动收卡片直接进会话列表；
    ② 删除「连接/诊断」弹窗与抽屉入口、`diagToggle`/`refreshDiagLabel`；静态 `copyStartCommand()` 供卡片与设置页复用；
    ③ 抽屉直接摆出「安装更新」行；停桥/查看崩溃日志改条件抽屉行（桥在跑/有日志才显示）；设置页「连接/诊断」改「复制启动指令」；浏览器桥详情文案改「首页抽屉里的停桥」。`versionCode 87`。
+→ 88=0.25.0 自定义 OpenAI 兼容模型供应商管理 + 模型选择按供应商分组折叠（详见 §3.7）：
+   ① 抽屉新增「模型供应商」入口 → `ProvidersActivity`：自定义供应商增删改、Base URL + API Key、从 `/models` 自动获取模型并合并不少手动补充项、内置供应商搜索选择/连接/替换 Key/移除凭据；统一用 `Palette`/`Ui` 新风格，版本 88/0.25.0；
+   ② `opencode.json` 的 `providers.<id>` 由 Termux 侧助手 `assets/opencode-provider-helper.py`（RUN_COMMAND 调用，支持 ping/list/upsert/delete，原子写+备份+权限 600、保留其他字段）修改；`TermuxHelper.java` 负责导出脚本、调用与结果轮询，首次未配置弹说明+复制安装命令+重新检测；
+   ③ `ProvidersApi.java` 封装 2.2.5 的 `/api/integration`、`/api/credential`（只读元数据）、`/api/model`、`POST /api/location/reload` 与 `/models` 拉取；API Key 直存 OpenCode 凭据库，不经过 Termux 参数/脚本/opencode.json/公共存储/日志/界面回显，清单加 `RUN_COMMAND` 权限与 `<queries>`；
+   ④ 聊天页模型选择框（点击 Spinner 或 🔍 均打开）改为按 providerID 分组折叠（组头 `▾/▸ pid（数量）`、默认只展开当前组、搜索跨组、不显示 baseURL、新供应商模型全显示），点选同步原 Spinner，发送/思考档位逻辑不变。`versionCode 88`。
 
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
@@ -426,7 +466,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 
 ## 8. UI 重设计后续待办（0.24.x，新会话从这里续）
 
-> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）、0.24.4 简化连接入口（断线卡片+抽屉「安装更新」+去诊断弹窗，用户提出）✅（ver 87）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中，待真机复验 0.24.4）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
+> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）、0.24.4 简化连接入口（断线卡片+抽屉「安装更新」+去诊断弹窗，用户提出）✅（ver 87）、0.25.0 自定义模型供应商管理 + 模型分组折叠 ✅（ver 88，见 §3.7；构建已通过，待真机安装复验 UI/RUN_COMMAND 全链路）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中，待真机复验 0.24.4 与 0.25.0）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
 
 1. ~~**Phase 3b：统一 `BrowserActivity` 外观**~~ ✅（0.24.2，ver 85，见 §3.3）：
    - 52dp 顶栏（`ic_back` 返回首页 + 圆角地址胶囊 + 刷新 + 更多菜单）、30dp 可点桥状态行（圆点 + 12sp 状态，点开详情）、底栏 4 个 44dp `Ui.ghostButton`；常驻页/`themeGen`/读桥/`StayClient`/`onNewIntent` 逻辑零改动。
