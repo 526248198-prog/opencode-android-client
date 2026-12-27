@@ -37,7 +37,10 @@
 
 ```
 /sdcard/opencode伪安卓版/           # 项目根（手机存储，文件管理器可见；2026-10-03 从 ~/opencode-android-client 搬来，无代码变更）
+├── LICENSE                       # MIT License（2026-12-27 开源整理，版权人 526248198-prog）
+├── README.md                     # 面向使用者的说明：功能 / 兼容条件 / 安装构建 / 许可（0.25.0 已同步）
 ├── DEVELOPER.md                  # 本说明书
+├── TODO.md                       # 待修项
 └── app/                          # Android 工程（纯 SDK 构建，无 Gradle）
     ├── AndroidManifest.xml       # 包名 com.opencode.client，INTERNET 权限，usesCleartextTraffic=true
     ├── build-apk.sh              # 一键构建脚本（见第 5 节）
@@ -436,6 +439,8 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
    ③ `ProvidersApi.java` 封装 2.2.5 的 `/api/integration`、`/api/credential`（只读元数据）、`/api/model`、`POST /api/location/reload` 与 `/models` 拉取；API Key 直存 OpenCode 凭据库，不经过 Termux 参数/脚本/opencode.json/公共存储/日志/界面回显，清单加 `RUN_COMMAND` 权限与 `<queries>`；
    ④ 聊天页模型选择框（点击 Spinner 或 🔍 均打开）改为按 providerID 分组折叠（组头 `▾/▸ pid（数量）`、默认只展开当前组、搜索跨组、不显示 baseURL、新供应商模型全显示），点选同步原 Spinner，发送/思考档位逻辑不变。`versionCode 88`。
 
+→ 0.25.0 (ver 88) 开源整理（不增 versionCode，只改文档/许可）：2026-12-27 新增 `LICENSE`（MIT，Copyright (c) 2026 526248198-prog），替换 README 原「未附许可文件，默认保留所有权利」表述；`README.md` 重写至 0.25.0 现状（功能、兼容条件、Releases/building 安装方式、安全隐私、许可）；GitHub Release `v0.25.0` 附 `OpenCodeClient.apk`（调试签名，发布说明写明兼容条件与签名差异）；§2 目录结构补 LICENSE/README/TODO。
+
 → 62=0.21.14 正文链接可点（`applyRichText` 出口统一走 `setLinkifiedText`：Linkify WEB_URLS + 自定义 `UrlClickSpan` 打开 App 内浏览器，失败退回系统；`LinkMovementMethod` + 蓝字下划线；长按复制与点击同时触发的老问题用 `lastLongPressAt` 900ms 抑制；`BrowserActivity.onNewIntent` 支持常驻页二次导航；`versionCode 66`）。
 - **环境**：`~/android-sdk`（platforms `android-33/35`、build-tools `34.0.4`）、`gradle` 仅备用（本项目不用）、JDK 21（`javac --release 17`）。
 
@@ -466,7 +471,7 @@ SSE 事件 `type`（`data` 内含 `sessionID`）：`server.connected` / `session
 
 ## 8. UI 重设计后续待办（0.24.x，新会话从这里续）
 
-> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）、0.24.4 简化连接入口（断线卡片+抽屉「安装更新」+去诊断弹窗，用户提出）✅（ver 87）、0.25.0 自定义模型供应商管理 + 模型分组折叠 ✅（ver 88，见 §3.7；构建已通过，待真机安装复验 UI/RUN_COMMAND 全链路）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中，待真机复验 0.24.4 与 0.25.0）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
+> 当前进度：Phase 1 方案 ✅、Phase 2 设计系统 + 聊天页 ✅（ver 82）、Phase 3a 首页 + 抽屉 + 设置页 ✅（ver 83）、0.24.1 修为行内按钮吞点击 ✅（ver 84）、Phase 3b 统一 `BrowserActivity` 外观 ✅（ver 85，0.24.2）、0.24.3 修关页回桌面 ✅（ver 86）、0.24.4 简化连接入口（断线卡片+抽屉「安装更新」+去诊断弹窗，用户提出）✅（ver 87）、0.25.0 自定义模型供应商管理 + 模型分组折叠 ✅（ver 88，见 §3.7；构建已通过，待真机安装复验 UI/RUN_COMMAND 全链路）。Phase 4 轻量回归进行中（读桥接口已验：status/text/open/eval 正常、无 token 401、带 Origin 403；浏览器页回归中，待真机复验 0.24.4 与 0.25.0）。另 2026-12-27 已做开源整理：新增 MIT `LICENSE`、`README.md` 重写至 0.25.0、发 GitHub Release `v0.25.0` 附 APK（不增 versionCode，见 §5 版本历史）。以下按顺序做，**每完成一个阶段编译一次、真机看效果、`versionCode +1`、同步本文件并推送**。
 
 1. ~~**Phase 3b：统一 `BrowserActivity` 外观**~~ ✅（0.24.2，ver 85，见 §3.3）：
    - 52dp 顶栏（`ic_back` 返回首页 + 圆角地址胶囊 + 刷新 + 更多菜单）、30dp 可点桥状态行（圆点 + 12sp 状态，点开详情）、底栏 4 个 44dp `Ui.ghostButton`；常驻页/`themeGen`/读桥/`StayClient`/`onNewIntent` 逻辑零改动。
